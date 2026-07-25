@@ -160,8 +160,8 @@ def _get_new_text_tokens(
 
 
 def _get_new_text_tokens_inner(
-    mm_start: Bool['B L'],
-    text_tokens: Int['B L'],
+    mm_start: Bool['L'],
+    text_tokens: Int['L'],
     offset_by: int,
     length_with_mm: int,
 ) -> Int['L']:  # pyrefly: ignore[unknown-name]
