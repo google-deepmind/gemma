@@ -78,8 +78,7 @@ class ToolHandlerBase(epy.ContextManager, abc.ABC):
       if isinstance(chunk, dialog.ToolCall):
         data = chunk.data.full_json
         response = self.call_tool(**data)  # pyrefly: ignore[bad-argument-type]
-        response.name = chunk.data.name
-        response = _normalize_response(response)
+        response = _normalize_response(response, name=chunk.data.name)
         tool_responses.append(dialog.ToolResponse(response))
     return tool_responses
 
@@ -124,19 +123,33 @@ class ToolHandlerBase(epy.ContextManager, abc.ABC):
 
 def _normalize_response(
     response: mcp.types.CallToolResult,
-) -> mcp.types.CallToolResult:
-  """Normalizes the response."""
-  if response.structuredContent is not None:
-    return response
+    *,
+    name: str,
+) -> dict[str, Any]:
+  """Converts the MCP result to the `dialog.ToolResponse` Json.
 
-  # Assume the response is a single text block.
-  assert len(response.content) == 1
-  assert response.content[0].type == 'text'
+  The result is not mutated: `mcp>=2` models reject unknown attributes like
+  `name` and expose fields as snake_case attributes, so the Json (which uses
+  the MCP camelCase names on all `mcp` versions) is built instead.
 
-  content = response.content[0].text
-  if response.isError:
-    structured_content = {'error': content}
-  else:
-    structured_content = {'result': content}
-  response.structuredContent = structured_content
-  return response
+  Args:
+    response: The result of the tool call.
+    name: The name of the tool which was called.
+
+  Returns:
+    The tool response Json.
+  """
+  json = response.model_dump(by_alias=True, exclude_none=True)
+  structured_content = json.get('structuredContent')
+  if structured_content is None:
+    # Assume the response is a single text block.
+    content = json.get('content', [])
+    assert len(content) == 1
+    assert content[0]['type'] == 'text'
+    key = 'error' if json.get('isError') else 'result'
+    structured_content = {key: content[0]['text']}
+  return {
+      'name': name,
+      'structuredContent': structured_content,
+      'isError': bool(json.get('isError')),
+  }

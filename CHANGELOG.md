@@ -23,6 +23,8 @@ To release a new version (e.g. from `1.0.0` -> `2.0.0`):
 
 ## [Unreleased]
 
+- Fix `gm.tools.ToolHandlerBase.maybe_execute_tool` with `mcp>=2`.
+
 ## [4.1.0] - 2026-06-11
 
 - Release Diffusion Gemma
