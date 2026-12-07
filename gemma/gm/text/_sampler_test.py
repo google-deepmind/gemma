@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import dataclasses
+import functools
 from unittest import mock
 from gemma import gm
+from gemma.gm.nn import _transformer
 from gemma.gm.text import _sampler
 from gemma.gm.text import _sampler_loop
 import jax
@@ -145,3 +148,70 @@ def test_chat_sampler_non_gemma4_dispatch():
     assert isinstance(output, str)
   # Verify sampler.sample was called (not gemma4_sampler.sample).
   mock_sample.assert_called_once()
+
+
+class _Gemma4DummyGemma(gm.testing.DummyGemma):
+  """Dummy model which is dispatched to `Gemma4Sampler` by `ChatSampler`."""
+
+  INFO = _transformer.ModelInfo(
+      tokenizer_version=4
+  )  # pyrefly: ignore[bad-assignment]
+
+
+class _AnyTextSentencePiece:
+  """Dummy sentencepiece which accepts any text (needed for chat templates)."""
+
+  def EncodeAsIds(self, text: str) -> list[int]:  # pylint: disable=invalid-name
+    return [3 + sum(map(ord, w)) % 10 for w in text.split()]
+
+  def DecodeIds(self, ids) -> str:  # pylint: disable=invalid-name
+    return ''.join(f'<{i}>' for i in ids)
+
+  def GetPieceSize(self) -> int:  # pylint: disable=invalid-name
+    return 13
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _Gemma4DummyTokenizer(gm.testing.DummyTokenizer):
+  VERSION = 4
+  FORMAT = gm.text.Gemma4Tokenizer.FORMAT
+  special_tokens = gm.text.Gemma4Tokenizer.special_tokens
+
+  @functools.cached_property
+  def _sp(self):
+    return _AnyTextSentencePiece()
+
+
+def _make_gemma4_chat_sampler(**kwargs):
+  model = _Gemma4DummyGemma()
+  params = model.init(
+      jax.random.PRNGKey(0),
+      jnp.zeros((5,), dtype=jnp.int32),
+  )['params']
+  return gm.text.ChatSampler(
+      model=model,  # pyrefly: ignore[bad-argument-type]
+      params=params,
+      tokenizer=_Gemma4DummyTokenizer(),
+      cache_length=64,
+      max_out_length=8,
+      pad_length=None,
+      **kwargs,
+  )
+
+
+def test_gemma4_sampler_stream():
+  sampler = _make_gemma4_chat_sampler().gemma4_sampler
+  expected = sampler.sample('Hello world', max_new_tokens=4)
+  outputs = list(sampler.sample('Hello world', max_new_tokens=4, stream=True))
+  assert len(outputs) == 4
+  assert ''.join(outputs) == expected.replace('<0>', '')
+
+
+def test_gemma4_chat_sampler_print_stream(capsys):
+  chat_sampler = _make_gemma4_chat_sampler()
+  assert chat_sampler._is_gemma4
+
+  expected = chat_sampler.chat('Hello world', max_new_tokens=4)
+  out = chat_sampler.chat('Hello world', max_new_tokens=4, print_stream=True)
+  assert out == expected.replace('<0>', '')
+  assert capsys.readouterr().out == out

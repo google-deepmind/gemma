@@ -244,6 +244,7 @@ class ChatSampler:
           rng=rng,
           return_state=True,
           last_state=last_state,
+          stream=bool(stream),
           sharding=sharding,
       )
     else:

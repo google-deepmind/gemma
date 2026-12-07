@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 import dataclasses
 import functools
 
@@ -103,6 +103,7 @@ class Gemma4Sampler:
       audio: list[np.ndarray] | None = None,
       audio_lengths: list[int] | None = None,
       max_new_tokens: int | None = None,
+      stream: bool = False,
       sampling: _sampling.SamplingMethod | None = None,
       rng: PRNGKeyLike | None = None,
       return_state: bool = False,
@@ -117,6 +118,8 @@ class Gemma4Sampler:
       audio: List of audio arrays or None.
       audio_lengths: List of audio lengths or None.
       max_new_tokens: Maximum new tokens to generate.
+      stream: If `True`, yields the tokens as they get predicted (one output
+        per sampling step).
       sampling: Sampling method override.
       rng: Random seed or PRNGKey.
       return_state: If True, return SamplerOutput with state.
@@ -245,10 +248,31 @@ class Gemma4Sampler:
         params=self.params,
         init_state=init_state,
         max_new_tokens=max_new_tokens,
-        stream=False,
+        stream=stream,
     )
 
-    predicted_tokens = state.predicted_tokens  # pyrefly: ignore[missing-attribute]
+    if stream:
+      return self._stream_decode_state(
+          state,  # pyrefly: ignore[bad-argument-type]
+          has_batch_dim=has_batch_dim,
+          return_state=return_state,
+      )
+    return self._decode_state(
+        state,  # pyrefly: ignore[bad-argument-type]
+        predicted_tokens=state.predicted_tokens,  # pyrefly: ignore[missing-attribute]
+        has_batch_dim=has_batch_dim,
+        return_state=return_state,
+    )
+
+  def _decode_state(
+      self,
+      state: _sampler_loop.SamplingState,
+      *,
+      predicted_tokens: jax.Array,
+      has_batch_dim: bool,
+      return_state: bool,
+  ) -> str | list[str] | _sampler.SamplerOutput:
+    """Decodes the predicted tokens of the state."""
     if jax.process_count() > 1:
       predicted_tokens = kd.sharding.with_sharding_constraint(
           predicted_tokens,
@@ -267,6 +291,22 @@ class Gemma4Sampler:
       )
     else:
       return predicted_texts
+
+  def _stream_decode_state(
+      self,
+      state_iter: Iterator[_sampler_loop.SamplingState],
+      *,
+      has_batch_dim: bool,
+      return_state: bool,
+  ) -> Iterator[str | list[str] | _sampler.SamplerOutput]:
+    """Decodes the token predicted at each step."""
+    for i, state in enumerate(state_iter):
+      yield self._decode_state(
+          state,
+          predicted_tokens=state.predicted_tokens[..., i],
+          has_batch_dim=has_batch_dim,
+          return_state=return_state,
+      )
 
   def _preprocess_images(
       self,
