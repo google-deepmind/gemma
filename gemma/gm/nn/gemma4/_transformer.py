@@ -322,15 +322,9 @@ class Transformer(nn.Module):
       last_input_token_idx = jnp.sum(inputs.inputs_mask, axis=-1) - 1
       # TODO(epot): Use `jnp.take_along_axis`
       x = x[jnp.arange(len(x)), last_input_token_idx, ...]
-    elif images is not None:
-      # Remove the MM extra tokens inserted.
-      # During fine-tuning, the prompt is always masked, and the model cannot
-      # generate images tokens, so the logits are meaningless anyway.
-      x = _token_utils.remove_mm_logits(
-          logits=x,
-          tokens=tokens,
-          num_tokens_per_image=self.config.vision_encoder.num_mm_tokens_per_image,  # pyrefly: ignore[missing-attribute]
-      )
+    # Unlike Gemma 3, the image soft tokens are already expanded in `tokens`
+    # (see `_token_utils.add_variable_extra_tokens_for_images`), so the logits
+    # are aligned 1:1 with `tokens` and no multimodal logits need removing.
 
     logits = self.embedder.decode(x)
 
