@@ -325,11 +325,21 @@ def _make_prefill_input(
 
   # Pad the input, to avoid re-compilation and make the shapes static.
   # Pad token length is the smallest pad bucket that fits the input.
-  token_length_padded = _pad_to_bucket(input.length_with_mm, pad_lengths)
+  # Buckets are capped to the cache size, so a prompt which fits in the cache
+  # is never padded past it.
+  token_length_padded = _pad_to_bucket(
+      input.length_with_mm,
+      pad_lengths,
+      max_length=cache.total_cache_length - prev_turns.used_cache_length,
+  )
   input = input.pad(length_with_mm=token_length_padded)
 
   prefill_cache_length = prev_turns.used_cache_length + token_length_padded
-  prefill_cache_length = _pad_to_bucket(prefill_cache_length, pad_lengths)
+  prefill_cache_length = _pad_to_bucket(
+      prefill_cache_length,
+      pad_lengths,
+      max_length=cache.total_cache_length,
+  )
   cache = cache[:, :prefill_cache_length]
 
   return PrefillInput(
@@ -346,13 +356,30 @@ def _make_prefill_input(
   )
 
 
-def _pad_to_bucket(length: int, pad_lengths: tuple[int, ...] | None) -> int:
-  """Get the smallest pad length (or the original length if too large)."""
+def _pad_to_bucket(
+    length: int,
+    pad_lengths: tuple[int, ...] | None,
+    *,
+    max_length: int | None = None,
+) -> int:
+  """Get the smallest pad length (or the original length if too large).
+
+  Args:
+    length: The length to pad.
+    pad_lengths: The pad buckets.
+    max_length: If set, the selected bucket is capped to `max_length` (but never
+      below `length`).
+
+  Returns:
+    The padded length.
+  """
   if pad_lengths is None:
     return length
 
   for pad_length in pad_lengths:
     if length <= pad_length:
+      if max_length is not None:
+        pad_length = max(length, min(pad_length, max_length))
       return pad_length
   return length
 
