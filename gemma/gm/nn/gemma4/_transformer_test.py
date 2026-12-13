@@ -16,6 +16,7 @@ import dataclasses
 from typing import Any
 
 from gemma.gm.nn.gemma4 import _gemma4 as gemma4_models
+from gemma.gm.nn.gemma4 import _modules
 from gemma.gm.nn.gemma4 import _transformer as gt
 import jax
 import jax.numpy as jnp
@@ -109,6 +110,63 @@ def test_residual_dropout_is_training_only():
   )
   assert float(jnp.max(jnp.abs(train_a.logits - eval_out.logits))) > 0.0
   assert float(jnp.max(jnp.abs(train_a.logits - train_b.logits))) > 0.0
+
+
+def test_attention_softmax_dropout_is_training_only():
+  attn_no_drop = _modules.Attention(
+      num_heads=2,
+      num_kv_heads=1,
+      features=16,
+      key_size=8,
+      attn_type=_modules.AttentionType.GLOBAL,
+      rope_proportion=1.0,
+  )
+  attn_with_drop = _modules.Attention(
+      num_heads=2,
+      num_kv_heads=1,
+      features=16,
+      key_size=8,
+      attn_type=_modules.AttentionType.GLOBAL,
+      rope_proportion=1.0,
+      dropout_rate=0.5,
+  )
+  x = jax.random.normal(jax.random.key(0), (1, 4, 16))
+  segment_pos = jnp.arange(4)[None, :]
+  attn_mask = jnp.ones((1, 4, 4), dtype=jnp.bool_)
+  params = attn_with_drop.init(
+      jax.random.key(0), x, segment_pos, None, attn_mask
+  )['params']
+
+  base_res: Any = attn_no_drop.apply(
+      {'params': params}, x, segment_pos, None, attn_mask
+  )
+  eval_res: Any = attn_with_drop.apply(
+      {'params': params}, x, segment_pos, None, attn_mask
+  )
+  _, base_out = base_res
+  _, eval_out = eval_res
+  assert bool(jnp.allclose(eval_out, base_out))
+
+  train_a_res: Any = attn_with_drop.apply(
+      {'params': params},
+      x,
+      segment_pos,
+      None,
+      attn_mask,
+      rngs={'dropout': jax.random.key(1)},
+  )
+  train_b_res: Any = attn_with_drop.apply(
+      {'params': params},
+      x,
+      segment_pos,
+      None,
+      attn_mask,
+      rngs={'dropout': jax.random.key(2)},
+  )
+  _, train_a = train_a_res
+  _, train_b = train_b_res
+  assert float(jnp.max(jnp.abs(train_a - eval_out))) > 0.0
+  assert float(jnp.max(jnp.abs(train_a - train_b))) > 0.0
 
 
 def test_remat_blocks_matches_non_remat():

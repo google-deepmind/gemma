@@ -213,6 +213,7 @@ class Attention(nn.Module):
   sliding_window_size: int | None = None
   qk_norm_with_scale: bool = True
   k_eq_v: bool = False
+  dropout_rate: float = 0.0
 
   @property
   def use_gqa(self):
@@ -238,6 +239,7 @@ class Attention(nn.Module):
     self.value_norm = _layers.RMSNorm(with_scale=False)
 
     self.attention_weights = kd.nn.Identity()
+    self.attn_dropout = nn.Dropout(rate=self.dropout_rate)
 
   def __call__(
       self,
@@ -357,6 +359,7 @@ class Attention(nn.Module):
     # [batch_size, seq_len, num_heads, cache_size]
     probs = jax.nn.softmax(padded_logits, axis=-1).astype(key_proj.dtype)
     probs = self.attention_weights(probs)
+    probs = self.attn_dropout(probs, deterministic=not self.has_rng('dropout'))
 
     if self.use_gqa:
       # Reshape matrices to enable einsums over groups.
@@ -527,6 +530,7 @@ class Block(nn.Module):
         qk_norm_with_scale=self.qk_norm_with_scale,
         rope_proportion=rope_proportion,
         k_eq_v=self.k_eq_v,
+        dropout_rate=self.dropout_rate,
     )
 
     self.post_attention_norm = None
