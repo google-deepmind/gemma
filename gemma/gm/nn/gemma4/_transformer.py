@@ -107,6 +107,26 @@ class _Inputs:
   per_layer_inputs: Float['B L P'] | None = None
 
 
+def _call_decoder_block(
+    block: _modules.Block,
+    x: Float['*B L D'],
+    positions: Int['*B L'],
+    cache: _modules.LayerCache | None,
+    attn_mask: Bool['*B L cache_length'],
+    per_layer_input: Float['*B L P'] | None,
+    kv_shared_cache: _modules.LayerCache | None,
+) -> tuple[_modules.LayerCache | None, Float['*B L D']]:
+  """Forwards a block call with positional args for `nn.remat`."""
+  return block(
+      x,
+      positions,
+      cache,
+      attn_mask,
+      per_layer_input,
+      kv_shared_cache=kv_shared_cache,
+  )
+
+
 class Transformer(nn.Module):
   """Base transformer class.
 
@@ -189,6 +209,7 @@ class Transformer(nn.Module):
               if attn_type == _modules.AttentionType.LOCAL_SLIDING
               else self.config.global_scale_factor,
               per_layer_input_dim=self.config.per_layer_input_dim,
+              dropout_rate=self.config.dropout_rate,
               enable_moe=self.config.enable_moe,
               num_experts=self.config.num_experts,
               expert_dim=self.config.expert_dim,
@@ -360,6 +381,13 @@ class Transformer(nn.Module):
     per_layer_inputs = inputs.per_layer_inputs
     old_cache = cache or {}
     new_cache = {}
+    if self.config.remat_blocks:
+      call_block = nn.remat(
+          _call_decoder_block,
+          policy=jax.checkpoint_policies.checkpoint_dots_with_no_batch_dims,
+      )
+    else:
+      call_block = _call_decoder_block
     for i, block in enumerate(self.blocks):
       layer_name = f'layer_{i}'
       if self._kv_sharing_enabled(layer_number=i):
@@ -369,14 +397,13 @@ class Transformer(nn.Module):
         kv_shared_cache = None
       # Select the appropriate attention mask for this layer type.
       attn_mask = inputs.attention_mask
-      skip_sliding_mask = False
       if (
           inputs.sliding_attention_mask is not None
           and block.attn_type == _modules.AttentionType.LOCAL_SLIDING
       ):
         attn_mask = inputs.sliding_attention_mask
-        skip_sliding_mask = False
-      layer_cache, x = block(
+      layer_cache, x = call_block(
+          block,
           x,
           inputs.positions,
           old_cache.get(layer_name),
@@ -384,8 +411,7 @@ class Transformer(nn.Module):
           per_layer_inputs[..., i, :]  # pyrefly: ignore[unsupported-operation]
           if self.config.per_layer_input_dim
           else None,
-          kv_shared_cache=kv_shared_cache,
-          skip_sliding_mask=skip_sliding_mask,
+          kv_shared_cache,
       )
       new_cache[layer_name] = layer_cache
 
