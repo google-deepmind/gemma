@@ -48,7 +48,10 @@ dependencies = [
     "orbax-checkpoint",
     "optax",
     "sacrebleu",
-    "sentencepiece",
+    # 0.2.3 ships protobuf 7.36.1 gencode without declaring protobuf>=7.36.1,
+    # conflicting with xmanager's protobuf<7 (pulled in via kauldron). Remove
+    # once xmanager supports protobuf>=7.
+    "sentencepiece<0.2.3",
     "seqio",
     "treescope",
     "tensorflow-cpu",
