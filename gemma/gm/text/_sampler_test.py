@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import dataclasses
 from unittest import mock
 from gemma import gm
 from gemma.gm.text import _sampler
@@ -145,3 +146,64 @@ def test_chat_sampler_non_gemma4_dispatch():
     assert isinstance(output, str)
   # Verify sampler.sample was called (not gemma4_sampler.sample).
   mock_sample.assert_called_once()
+
+
+_STOP_TOKEN = 10  # `My` in `gm.testing.DummyTokenizer`.
+
+
+class _LastTokenModel(gm.testing.DummyGemma):
+  """Dummy model whose next token only depends on the last input token.
+
+  Token `!` (id 9) predicts the stop token, every other token predicts `hello`
+  (id 5). This makes it easy to build a batch where one sequence finishes long
+  before the other.
+  """
+
+  def __call__(self, tokens, **kwargs):  # pylint: disable=arguments-differ
+    out = super().__call__(tokens, **kwargs)
+    next_token = jnp.where(tokens == 9, _STOP_TOKEN, 5)
+    logits = jax.nn.one_hot(next_token, 14) * 100.0
+    if kwargs.get('return_last_only'):
+      logits = logits[:, -1]
+    return dataclasses.replace(out, logits=logits)
+
+
+def test_batched_stream_stops_finished_sequences():
+  model = _LastTokenModel()
+  params = model.init(
+      jax.random.PRNGKey(0),
+      jnp.zeros((5,), dtype=jnp.int32),
+  )['params']
+  sampler = gm.text.Sampler(
+      model=model,  # pyrefly: ignore[bad-argument-type]
+      params=params,
+      tokenizer=gm.testing.DummyTokenizer(),
+      stop_tokens=[_STOP_TOKEN],
+      cache_length=64,
+      max_out_length=8,
+      pad_length=None,
+  )
+  # The first prompt ends with `!`, so it is done after one token. The second
+  # prompt never predicts the stop token.
+  prompts = ['Hello there !', 'Hello world']
+
+  expected = sampler.sample(prompts, max_new_tokens=4, return_state=True)
+  outputs = list(
+      sampler.sample(prompts, max_new_tokens=4, stream=True, return_state=True)
+  )
+  assert len(outputs) == 4
+
+  # Once a sequence has produced its stop token, the stream must not emit any
+  # more tokens for it.
+  assert [o.text[0] for o in outputs] == ['My', '<pad>', '<pad>', '<pad>']
+  assert [o.text[1] for o in outputs] == ['hello'] * 4
+
+  # The final streamed state matches the non-streaming one, so it can be
+  # passed as `last_state` for the next turn.
+  final = outputs[-1].state
+  np.testing.assert_array_equal(
+      final.predicted_tokens, expected.state.predicted_tokens
+  )
+  np.testing.assert_array_equal(
+      final.full_attention_mask, expected.state.full_attention_mask
+  )

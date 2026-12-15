@@ -172,7 +172,10 @@ class SamplerLoop:
 
     state = jax.lax.while_loop(cond_fn, step_fn, state)
 
-    # ******** Post-processing after the loop. ********
+    return self._finalize_state(state)
+
+  def _finalize_state(self, state: SamplingState) -> SamplingState:
+    """Post-processing applied to the state once the sampling is done."""
 
     # Mask out tokens predicted after the end tokens.
     # TODO(epot): Could integrate this directly in the `_sample_step` function.
@@ -197,6 +200,10 @@ class SamplerLoop:
     )
     return state
 
+  @functools.partial(jax.jit, static_argnames=('self',))
+  def _finalize_state_jit(self, state: SamplingState) -> SamplingState:
+    return self._finalize_state(state)
+
   def _stream_sample_loop(
       self,
       *,
@@ -215,7 +222,12 @@ class SamplerLoop:
           params=params,
           state=state,
       )
-      yield state
+      # In a batch, the loop keeps going until every sequence is done, so
+      # sequences which are already done keep sampling tokens. Like in the
+      # non-streaming loop, those tokens are masked out (both in the output
+      # and in the attention mask used for the next turn).
+      # The raw state is kept for the next step.
+      yield self._finalize_state_jit(state)
 
   @functools.partial(jax.jit, static_argnames=('self',))
   @typechecked
