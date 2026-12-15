@@ -487,6 +487,7 @@ class Block(nn.Module):
   global_rope_proportion: float | None = None
   local_rope_proportion: float | None = None
   per_layer_input_dim: int = 0
+  dropout_rate: float = 0.0
   # MoE parameters (only used when enable_moe=True).
   enable_moe: bool = False
   num_experts: int = 0
@@ -630,6 +631,7 @@ class Block(nn.Module):
 
     if self.post_attention_norm is not None:
       attn_output = self.post_attention_norm(attn_output)
+    attn_output = self._apply_residual_dropout(attn_output)
 
     attn_output += x
 
@@ -638,6 +640,7 @@ class Block(nn.Module):
       outputs = self._forward_moe(attn_output)
     else:
       outputs = self._forward_dense(attn_output)
+    outputs = self._apply_residual_dropout(outputs)
 
     outputs += attn_output
 
@@ -662,6 +665,30 @@ class Block(nn.Module):
     outputs = outputs * self.skip_scale
 
     return cache, outputs
+
+  def _apply_residual_dropout(self, values: jax.Array) -> jax.Array:
+    """Applies training-only inverted Bernoulli dropout on residual branch."""
+    if isinstance(self.dropout_rate, bool) or not (
+        0.0 <= self.dropout_rate <= 1.0
+    ):
+      raise ValueError(
+          f'dropout_rate must be in [0.0, 1.0], got {self.dropout_rate}.'
+      )
+    if (
+        self.dropout_rate == 0.0
+        or self.is_initializing()
+        or not self.has_rng('dropout')
+    ):
+      return values
+    if self.dropout_rate == 1.0:
+      return jnp.zeros_like(values)
+    keep_prob = 1.0 - self.dropout_rate
+    mask = jax.random.bernoulli(
+        self.make_rng('dropout'), keep_prob, values.shape
+    )
+    return jnp.where(
+        mask, values / keep_prob, jnp.zeros((), dtype=values.dtype)
+    )
 
   def _forward_dense(self, attn_output: jax.Array) -> jax.Array:
     """Standard FFW forward pass."""
