@@ -511,10 +511,14 @@ def get_axis_to_reduce_from_einsum_str(
       return (1,)
     case 'BSD,CKDH->CBSKH':
       return (2,)
+    case 'BTD,SNDH->SBTNH':  # Fused qkv einsum (`num_heads == num_kv_heads`)
+      return (2,)
     case 'BTNH,NHD->BTD':
       return (0, 1)
-    case '...F,NHF->...NH':
+    case '...F,NHF->...NH':  # Gating einsum (`transpose_gating_einsum=True`)
       return (2,)
+    case '...F,NFH->...NH':  # Gating einsum (`transpose_gating_einsum=False`)
+      return (1,)
     case '...H,HF->...F':
       return (0,)
     case _:
