@@ -23,7 +23,6 @@ from gemma.gm.nn.gemma4 import _modules
 from gemma.gm.nn.gemma4 import _transformer
 from gemma.gm.utils import _dtype_params
 from gemma.gm.utils import _jax_utils
-from gemma.gm.vision import _token_utils
 import jax.numpy as jnp
 from kauldron.ktyping import Bool, Float, Int, UInt8, typechecked  # pylint: disable=g-multiple-import,g-importing-member
 
@@ -169,13 +168,8 @@ class DiffusionMixin:
       last_input_token_idx = jnp.sum(inputs.inputs_mask, axis=-1) - 1
       # TODO(epot): Use `jnp.take_along_axis`
       x = x[jnp.arange(len(x)), last_input_token_idx, ...]
-    elif images is not None:
-      # Remove the MM extra tokens inserted.
-      x = _token_utils.remove_mm_logits(
-          logits=x,
-          tokens=tokens,
-          num_tokens_per_image=self.config.vision_encoder.num_mm_tokens_per_image,  # pyrefly: ignore[missing-attribute]
-      )
+    # Image soft tokens are already expanded in `tokens`, so the logits are
+    # aligned 1:1 with `tokens` (same as the Gemma 4 transformer).
 
     logits = self.embedder.decode(x)
 
