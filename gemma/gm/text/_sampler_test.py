@@ -145,3 +145,35 @@ def test_chat_sampler_non_gemma4_dispatch():
     assert isinstance(output, str)
   # Verify sampler.sample was called (not gemma4_sampler.sample).
   mock_sample.assert_called_once()
+
+
+def test_sampler_pad_length_larger_than_cache():
+  """Pad buckets larger than `cache_length` are capped to the cache size."""
+  model = gm.testing.DummyGemma()
+  params = model.init(
+      jax.random.PRNGKey(0),
+      jnp.zeros((5,), dtype=jnp.int32),
+  )
+  params = params['params']
+  tokenizer = gm.testing.DummyTokenizer()
+  sampler = gm.text.Sampler(
+      model=model,  # pyrefly: ignore[bad-argument-type]
+      params=params,
+      tokenizer=tokenizer,
+      cache_length=128,
+      max_out_length=8,
+      pad_length=(256, 512),
+  )
+  sampler.sample('Hello world')
+
+
+def test_chat_sampler_forwards_pad_length():
+  model = gm.testing.DummyGemma()
+  chat_sampler = gm.text.ChatSampler(
+      model=model,  # pyrefly: ignore[bad-argument-type]
+      params={},
+      tokenizer=gm.testing.DummyTokenizer(),
+      cache_length=128,
+      pad_length=None,
+  )
+  assert chat_sampler.sampler.pad_length is None

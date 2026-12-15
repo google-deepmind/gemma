@@ -98,7 +98,7 @@ class ChatSampler:
     max_out_length: Length of the output buffer for a single turn. Static value
       used to avoid triggering a jit recompilation. Shouldn't be changed unless
       you have a task where the model generates really long outputs.
-    pad_length: Pad lengths for static shapes (Gemma 4 only).
+    pad_length: Pad lengths for static shapes.
     patch_size: Patch size for vision encoder (Gemma 4 only).
     max_soft_tokens: Maximum soft tokens per image (Gemma 4 only).
     pooling_kernel_size: Pooling kernel size (Gemma 4 only).
@@ -193,6 +193,7 @@ class ChatSampler:
           stop_tokens=self.stop_tokens,
           cache_length=self.cache_length,  # pyrefly: ignore[bad-argument-type]
           max_out_length=self.max_out_length,
+          pad_length=self.pad_length,
       )
 
   # Keep backwards-compatible property name for non-Gemma4 users.

@@ -159,3 +159,15 @@ def test_full_attention_mask():
       ],
   )
 
+
+
+def test_pad_to_bucket():
+  assert _prefill._pad_to_bucket(3, None) == 3
+  assert _prefill._pad_to_bucket(3, (8, 16)) == 8
+  assert _prefill._pad_to_bucket(9, (8, 16)) == 16
+  assert _prefill._pad_to_bucket(17, (8, 16)) == 17
+  # The bucket is capped to `max_length`...
+  assert _prefill._pad_to_bucket(3, (8, 16), max_length=6) == 6
+  assert _prefill._pad_to_bucket(9, (8, 16), max_length=12) == 12
+  # ...but never below the input length.
+  assert _prefill._pad_to_bucket(7, (8, 16), max_length=5) == 7
