@@ -487,6 +487,7 @@ class Block(nn.Module):
   global_rope_proportion: float | None = None
   local_rope_proportion: float | None = None
   per_layer_input_dim: int = 0
+  dropout_rate: float = 0.0
   # MoE parameters (only used when enable_moe=True).
   enable_moe: bool = False
   num_experts: int = 0
@@ -531,6 +532,8 @@ class Block(nn.Module):
     self.post_attention_norm = None
     if self.use_post_attn_norm:
       self.post_attention_norm = _layers.RMSNorm()
+
+    self.residual_dropout = nn.Dropout(rate=self.dropout_rate)
 
     if self.enable_moe:
       self._setup_moe()
@@ -628,8 +631,13 @@ class Block(nn.Module):
         skip_sliding_mask=skip_sliding_mask,
     )
 
+    deterministic = not self.has_rng('dropout')
+
     if self.post_attention_norm is not None:
       attn_output = self.post_attention_norm(attn_output)
+    attn_output = self.residual_dropout(
+        attn_output, deterministic=deterministic
+    )
 
     attn_output += x
 
@@ -638,6 +646,7 @@ class Block(nn.Module):
       outputs = self._forward_moe(attn_output)
     else:
       outputs = self._forward_dense(attn_output)
+    outputs = self.residual_dropout(outputs, deterministic=deterministic)
 
     outputs += attn_output
 

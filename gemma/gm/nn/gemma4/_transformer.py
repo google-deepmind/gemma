@@ -107,6 +107,26 @@ class _Inputs:
   per_layer_inputs: Float['B L P'] | None = None
 
 
+def _call_decoder_block(
+    block: _modules.Block,
+    x: Float['*B L D'],
+    positions: Int['*B L'],
+    cache: _modules.LayerCache | None,
+    attn_mask: Bool['*B L cache_length'],
+    per_layer_input: Float['*B L P'] | None,
+    kv_shared_cache: _modules.LayerCache | None,
+) -> tuple[_modules.LayerCache | None, Float['*B L D']]:
+  """Forwards a block call with positional args for `nn.remat`."""
+  return block(
+      x,
+      positions,
+      cache,
+      attn_mask,
+      per_layer_input,
+      kv_shared_cache=kv_shared_cache,
+  )
+
+
 class Transformer(nn.Module):
   """Base transformer class.
 
@@ -189,6 +209,7 @@ class Transformer(nn.Module):
               if attn_type == _modules.AttentionType.LOCAL_SLIDING
               else self.config.global_scale_factor,
               per_layer_input_dim=self.config.per_layer_input_dim,
+              dropout_rate=self.config.dropout_rate,
               enable_moe=self.config.enable_moe,
               num_experts=self.config.num_experts,
               expert_dim=self.config.expert_dim,
@@ -356,11 +377,48 @@ class Transformer(nn.Module):
     Returns:
       Transformer(inputs.embeddings).
     """
+    return self._run_blocks(inputs, cache)
+
+  def _run_blocks(
+      self,
+      inputs: _Inputs,
+      cache: _config.Cache | None,
+      *,
+      num_layers: int | None = None,
+      apply_final_norm: bool = True,
+  ) -> tuple[Float['*B L D'], _config.Cache]:
+    """Runs the leading transformer blocks.
+
+    Args:
+      inputs: Input containing embeddings, attention mask, and positions.
+      cache: Attention KV cache or None.
+      num_layers: Optional number of leading blocks to run (defaults to all
+        blocks).
+      apply_final_norm: Whether to apply `final_norm` after the blocks.
+
+    Returns:
+      Hidden states and updated KV cache.
+    """
+    if num_layers is None:
+      blocks = self.blocks
+    else:
+      if not 0 <= num_layers <= len(self.blocks):
+        raise ValueError(
+            f'num_layers must be in [0, {len(self.blocks)}], got {num_layers}.'
+        )
+      blocks = self.blocks[:num_layers]
     x = inputs.embeddings
     per_layer_inputs = inputs.per_layer_inputs
     old_cache = cache or {}
     new_cache = {}
-    for i, block in enumerate(self.blocks):
+    if self.config.remat_blocks:
+      call_block = nn.remat(
+          _call_decoder_block,
+          policy=jax.checkpoint_policies.checkpoint_dots_with_no_batch_dims,
+      )
+    else:
+      call_block = _call_decoder_block
+    for i, block in enumerate(blocks):
       layer_name = f'layer_{i}'
       if self._kv_sharing_enabled(layer_number=i):
         shared_layer_name = f'layer_{self.kv_cache_sharing_patterns[i]}'
@@ -369,14 +427,13 @@ class Transformer(nn.Module):
         kv_shared_cache = None
       # Select the appropriate attention mask for this layer type.
       attn_mask = inputs.attention_mask
-      skip_sliding_mask = False
       if (
           inputs.sliding_attention_mask is not None
           and block.attn_type == _modules.AttentionType.LOCAL_SLIDING
       ):
         attn_mask = inputs.sliding_attention_mask
-        skip_sliding_mask = False
-      layer_cache, x = block(
+      layer_cache, x = call_block(
+          block,
           x,
           inputs.positions,
           old_cache.get(layer_name),
@@ -384,12 +441,12 @@ class Transformer(nn.Module):
           per_layer_inputs[..., i, :]  # pyrefly: ignore[unsupported-operation]
           if self.config.per_layer_input_dim
           else None,
-          kv_shared_cache=kv_shared_cache,
-          skip_sliding_mask=skip_sliding_mask,
+          kv_shared_cache,
       )
       new_cache[layer_name] = layer_cache
 
-    x = self.final_norm(x)
+    if apply_final_norm:
+      x = self.final_norm(x)
     return x, new_cache
 
   @functools.partial(
