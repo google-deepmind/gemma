@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import dataclasses
 from typing import Any
 
 from gemma.gm.nn.gemma4 import _gemma4 as gemma4_models
@@ -57,3 +58,39 @@ def test_text_only():
   out, params = _get_output(model, tokens=tokens)
   assert 'vision_encoder' not in params
   assert out.logits.shape == (BATCH_SIZE, SEQ_LEN, model.config.num_embed)
+
+
+def test_residual_dropout_is_training_only():
+  base = gemma4_models.Gemma4_E2B(tokens='batch.tokens', text_only=True)
+  tiny_config = dataclasses.replace(
+      base.config,
+      num_embed=32,
+      embed_dim=8,
+      hidden_dim=16,
+      head_dim=4,
+      num_heads=2,
+      num_kv_heads=1,
+      per_layer_input_dim=0,
+      attention_types=(base.config.attention_types[0],),
+      kv_cache_sharing_config=None,
+      vision_encoder=None,
+      audio_encoder=None,
+  )
+  no_drop = gt.Transformer(config=tiny_config)
+  with_drop = gt.Transformer(
+      config=dataclasses.replace(tiny_config, dropout_rate=0.5),
+  )
+  tokens = jnp.ones((1, 4), dtype=jnp.int32)
+  params = with_drop.init(jax.random.key(0), tokens=tokens)['params']
+  base_out: Any = no_drop.apply({'params': params}, tokens=tokens)
+  eval_out: Any = with_drop.apply({'params': params}, tokens=tokens)
+  assert bool(jnp.allclose(eval_out.logits, base_out.logits))
+
+  train_a: Any = with_drop.apply(
+      {'params': params}, tokens=tokens, rngs={'dropout': jax.random.key(1)}
+  )
+  train_b: Any = with_drop.apply(
+      {'params': params}, tokens=tokens, rngs={'dropout': jax.random.key(2)}
+  )
+  assert float(jnp.max(jnp.abs(train_a.logits - eval_out.logits))) > 0.0
+  assert float(jnp.max(jnp.abs(train_a.logits - train_b.logits))) > 0.0

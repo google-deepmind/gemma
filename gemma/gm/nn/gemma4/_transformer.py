@@ -189,6 +189,7 @@ class Transformer(nn.Module):
               if attn_type == _modules.AttentionType.LOCAL_SLIDING
               else self.config.global_scale_factor,
               per_layer_input_dim=self.config.per_layer_input_dim,
+              dropout_rate=self.config.dropout_rate,
               enable_moe=self.config.enable_moe,
               num_experts=self.config.num_experts,
               expert_dim=self.config.expert_dim,
