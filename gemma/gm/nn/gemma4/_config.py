@@ -113,6 +113,7 @@ class TransformerConfig:
   global_scale_factor: float = _modules.DEFAULT_ROPE_SCALE_FACTOR
   per_layer_input_dim: int = 0
   dropout_rate: float = 0.0
+  remat_blocks: bool = False
   kv_cache_sharing_config: KVCacheSharingConfig | None = None
   override_kv_shared_ffw_hidden: int | None = None
   vision_encoder: gemma4_vision.VisionEncoder | None = None

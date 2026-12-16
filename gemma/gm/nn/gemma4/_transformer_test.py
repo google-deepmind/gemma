@@ -60,9 +60,9 @@ def test_text_only():
   assert out.logits.shape == (BATCH_SIZE, SEQ_LEN, model.config.num_embed)
 
 
-def test_residual_dropout_is_training_only():
+def _tiny_text_config():
   base = gemma4_models.Gemma4_E2B(tokens='batch.tokens', text_only=True)
-  tiny_config = dataclasses.replace(
+  return dataclasses.replace(
       base.config,
       num_embed=32,
       embed_dim=8,
@@ -76,6 +76,21 @@ def test_residual_dropout_is_training_only():
       vision_encoder=None,
       audio_encoder=None,
   )
+
+
+def _has_remat_eqn(jaxpr: Any) -> bool:
+  for eqn in jaxpr.eqns:
+    if 'remat' in eqn.primitive.name or 'checkpoint' in eqn.primitive.name:
+      return True
+    for value in eqn.params.values():
+      sub_jaxpr = getattr(value, 'jaxpr', value)
+      if hasattr(sub_jaxpr, 'eqns') and _has_remat_eqn(sub_jaxpr):
+        return True
+  return False
+
+
+def test_residual_dropout_is_training_only():
+  tiny_config = _tiny_text_config()
   no_drop = gt.Transformer(config=tiny_config)
   with_drop = gt.Transformer(
       config=dataclasses.replace(tiny_config, dropout_rate=0.5),
@@ -94,3 +109,60 @@ def test_residual_dropout_is_training_only():
   )
   assert float(jnp.max(jnp.abs(train_a.logits - eval_out.logits))) > 0.0
   assert float(jnp.max(jnp.abs(train_a.logits - train_b.logits))) > 0.0
+
+
+def test_remat_blocks_matches_non_remat():
+  tiny_config = _tiny_text_config()
+  no_remat = gt.Transformer(config=tiny_config)
+  with_remat = gt.Transformer(
+      config=dataclasses.replace(tiny_config, remat_blocks=True),
+  )
+  tokens = jnp.ones((1, 4), dtype=jnp.int32)
+  params = no_remat.init(jax.random.key(0), tokens=tokens)['params']
+
+  base_out: Any = no_remat.apply({'params': params}, tokens=tokens)
+  remat_out: Any = with_remat.apply({'params': params}, tokens=tokens)
+  assert bool(jnp.allclose(remat_out.logits, base_out.logits))
+
+  def _loss(model, current_params, rngs=None):
+    out: Any = model.apply({'params': current_params}, tokens=tokens, rngs=rngs)
+    return jnp.mean(out.logits)
+
+  base_jaxpr = jax.make_jaxpr(
+      lambda current_params: _loss(no_remat, current_params)
+  )(params)
+  remat_jaxpr = jax.make_jaxpr(
+      lambda current_params: _loss(with_remat, current_params)
+  )(params)
+  assert not _has_remat_eqn(base_jaxpr.jaxpr)
+  assert _has_remat_eqn(remat_jaxpr.jaxpr)
+
+  base_grads = jax.grad(lambda current_params: _loss(no_remat, current_params))(
+      params
+  )
+  remat_grads = jax.grad(
+      lambda current_params: _loss(with_remat, current_params)
+  )(params)
+  for base_leaf, remat_leaf in zip(
+      jax.tree.leaves(base_grads),
+      jax.tree.leaves(remat_grads),
+      strict=True,
+  ):
+    assert bool(jnp.allclose(remat_leaf, base_leaf, atol=1e-5))
+
+  with_remat_dropout = gt.Transformer(
+      config=dataclasses.replace(
+          tiny_config, remat_blocks=True, dropout_rate=0.5
+      ),
+  )
+  dropout_grads = jax.grad(
+      lambda current_params: _loss(
+          with_remat_dropout,
+          current_params,
+          rngs={'dropout': jax.random.key(1)},
+      )
+  )(params)
+  assert all(
+      bool(jnp.all(jnp.isfinite(leaf)))
+      for leaf in jax.tree.leaves(dropout_grads)
+  )
