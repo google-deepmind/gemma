@@ -14,9 +14,11 @@
 
 """Tests for Gemma4 vision transformer."""
 
+from gemma.gm.nn.gemma4.vision import _modules
 from gemma.gm.nn.gemma4.vision import _transformer
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 
 def test_vision_block_output_shape():
@@ -65,3 +67,29 @@ def test_vision_transformer_output_shape():
   output = block.apply({'params': params}, x, input_mask, positions)
 
   assert output.shape == (batch_size, seq_len, d_model)  # pyrefly: ignore[missing-attribute]
+
+
+def test_attention_boolean_mask_ignores_padded_tokens():
+  attention = _modules.Attention(
+      num_heads=2, num_kv_heads=1, features=8, head_dim=4
+  )
+  inputs = jax.random.uniform(jax.random.PRNGKey(0), (1, 8, 8))
+  mask = jnp.array([[True] * 4 + [False] * 4])
+  attn_mask = mask[:, :, None] & mask[:, None, :]
+  positions = jnp.ones((1, 8, 2), dtype=jnp.int32)
+  params = attention.init(jax.random.PRNGKey(1), inputs, positions, attn_mask)[
+      'params'
+  ]
+
+  base = np.asarray(
+      attention.apply({'params': params}, inputs, positions, attn_mask)
+  )
+  perturbed = np.asarray(
+      attention.apply(
+          {'params': params},
+          inputs.at[:, 4:, :].add(100.0),
+          positions,
+          attn_mask,
+      )
+  )
+  np.testing.assert_allclose(base[:, :4], perturbed[:, :4], atol=1e-5)
