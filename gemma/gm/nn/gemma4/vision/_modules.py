@@ -227,9 +227,10 @@ class Attention(nn.Module):
     attn_logits = jnp.einsum('btkgh,bskh->bkgts', q, k)
 
     if attn_mask is not None:
-      # Add mask to logits.
-      # The mask is expanded to match the logits dimensions.
-      attn_logits += attn_mask[:, None, None, :, :]
+      # Expand mask to match [batch, kv_heads, heads_per_kv, q_len, kv_len].
+      attn_logits = jnp.where(
+          attn_mask[:, None, None, :, :], attn_logits, K_MASK
+      )
 
     attn_weights = nn.softmax(attn_logits, axis=-1).astype(v.dtype)
 
