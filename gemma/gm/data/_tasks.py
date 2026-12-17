@@ -203,6 +203,7 @@ class ContrastiveTask(grain.MapTransform):
   ```python
   {
       'tokens': i32['2 max_length'],
+      'targets': i32['2 max_length'],
       'mask': bool['2 max_length'],
   }
   ```
@@ -214,6 +215,7 @@ class ContrastiveTask(grain.MapTransform):
     in_chosen: Input key
     in_rejected: Input key
     out_tokens: Output key (will be added to the example dict)
+    out_targets: Output key (will be added to the example dict)
     out_mask: Output key (will be added to the example dict)
     tokenizer: The tokenizer to use.
     max_length: The max length of the sequence (examples will be
@@ -239,6 +241,9 @@ class ContrastiveTask(grain.MapTransform):
   drop_inputs: bool = True
 
   def map(self, element):
+    # Deep-copy to avoid mutating the input.
+    element = etree.copy(element)
+
     prompt = kd.kontext.get_by_path(element, self.in_prompt)
     chosen = kd.kontext.get_by_path(element, self.in_chosen)
     rejected = kd.kontext.get_by_path(element, self.in_rejected)
