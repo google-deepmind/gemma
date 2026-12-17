@@ -35,23 +35,34 @@ class AudioTokenizer(nn.Module):
 
   @staticmethod
   def infer_mask(
-      x: jnp.ndarray, sequence_lengths: jnp.ndarray, original_seq_len: int
+      x: jnp.ndarray,
+      sequence_lengths: jnp.ndarray,
+      original_seq_len: int | None = None,
+      *,
+      win_length: int = 320,
+      hop_length: int = 160,
   ) -> jnp.ndarray:
-    """Infer boolean validity mask after temporal compression.
+    """Infer boolean validity mask after STFT framing.
+
+    Matches `GemaxMelFilterbank`, which unfolds windows of `win_length + 1`
+    samples with stride `hop_length`.
 
     Args:
       x: Tensor with compressed time dimension in axis 1.
-      sequence_lengths: Original sequence lengths per batch element.
-      original_seq_len: Original time dimension before compression.
+      sequence_lengths: Original sequence lengths in samples per batch element.
+      original_seq_len: Deprecated; kept for API compatibility.
+      win_length: STFT window length in samples.
+      hop_length: STFT hop length in samples.
 
     Returns:
       Boolean mask of shape [batch, compressed_time], True for valid positions.
     """
+    del original_seq_len
     compressed_seq_len = x.shape[1]
-    compression_rate = original_seq_len / compressed_seq_len
-    new_sequence_lengths = jnp.floor(
-        sequence_lengths / compression_rate
-    ).astype(jnp.int32)
+    frame_size_for_unfold = win_length + 1
+    seq_lens = jnp.asarray(sequence_lengths, dtype=jnp.int32)
+    raw_frames = (seq_lens - frame_size_for_unfold) // hop_length + 1
+    new_sequence_lengths = jnp.clip(raw_frames, 0, compressed_seq_len)
 
     indices = jnp.arange(compressed_seq_len)[jnp.newaxis, :]
     mask = indices < new_sequence_lengths[:, jnp.newaxis]
@@ -114,11 +125,17 @@ class AudioTokenizer(nn.Module):
     """
     x = self.to_float32(x)
 
-    original_seq_len = x.shape[-1]
+    mel_filterbank = audio_modules.GemaxMelFilterbank(
+        sample_rate=16000, n_mels=128
+    )
+    x = mel_filterbank(x)
 
-    x = audio_modules.GemaxMelFilterbank(sample_rate=16000, n_mels=128)(x)
-
-    mask = self.infer_mask(x, sequence_lengths, original_seq_len)
+    mask = self.infer_mask(
+        x,
+        sequence_lengths,
+        win_length=mel_filterbank.win_length,
+        hop_length=mel_filterbank.hop_length,
+    )
     x = jnp.where(mask[:, :, jnp.newaxis], x, 0.0)
     x, mask = audio_modules.SubSamplingBlock(
         output_proj_dim=self.config.model_dims, name='feature'

@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Any
+
 from gemma.gm.nn.gemma4.audio import _model as audio_model
 from gemma.gm.nn.gemma4.audio import _modules as audio_modules
 import jax
@@ -103,3 +105,66 @@ def test_use_key_scale_toggle_and_missing_config_attr():
   )
   out_default, _ = model_default.apply(variables, x, seq_len)
   assert jnp.allclose(out_default, out_true)
+
+
+def test_infer_mask_matches_stft_framing():
+  # 30s at 16 kHz unfolds to (480000 - 321) // 160 + 1 = 2998 mel frames.
+  mel_frames = 2998
+  x = jnp.zeros((11, mel_frames, 128), dtype=jnp.float32)
+  lengths = jnp.array(
+      [0, 1, 320, 321, 480, 481, 1600, 16000, 16320, 480000, 500000],
+      dtype=jnp.int32,
+  )
+  expected_valid = jnp.array(
+      [0, 0, 0, 1, 1, 2, 8, 98, 100, 2998, 2998],
+      dtype=jnp.int32,
+  )
+
+  mask = audio_model.AudioTokenizer.infer_mask(x, lengths)
+  assert mask.shape == (11, mel_frames)
+  assert mask.dtype == jnp.bool_
+  assert jnp.array_equal(jnp.sum(mask, axis=-1), expected_valid)
+
+  # Backward-compatible 3-arg positional signature produces identical masks.
+  compat_mask = audio_model.AudioTokenizer.infer_mask(x, lengths, 480000)
+  assert jnp.array_equal(compat_mask, mask)
+
+  empty_mask = audio_model.AudioTokenizer.infer_mask(
+      jnp.zeros((2, 0, 128), dtype=jnp.float32),
+      jnp.array([0, 320], dtype=jnp.int32),
+  )
+  assert empty_mask.shape == (2, 0)
+
+
+def test_audio_tokenizer_padding_mask_independent_of_batch_padding():
+  config = audio_modules.ConformerConfig(
+      num_layers=1,
+      model_dims=32,
+      lm_model_dims=64,
+      atten_num_heads=2,
+  )
+  model = audio_model.AudioTokenizer(config=config)
+  padded_samples = 32000
+  lengths = jnp.array([0, 320, 321, 1600, 16000, 16320, 32000], dtype=jnp.int32)
+  waveforms = jax.random.normal(
+      jax.random.PRNGKey(0), (len(lengths), padded_samples)
+  )
+  variables = model.init(jax.random.PRNGKey(1), waveforms, lengths)
+  applied: Any = model.apply(variables, waveforms, lengths)
+  output, padding_mask = applied
+
+  valid_counts = jnp.sum(~padding_mask, axis=-1)
+  assert jnp.array_equal(
+      valid_counts, jnp.array([0, 0, 1, 2, 25, 25, 50], dtype=jnp.int32)
+  )
+  assert jnp.all(
+      jnp.where(padding_mask[:, :, jnp.newaxis], output == 0.0, True)
+  )
+
+  # Short clip produces the same valid token count whether unpadded or padded.
+  unpadded: Any = model.apply(
+      variables, waveforms[3:4, :1600], jnp.array([1600], dtype=jnp.int32)
+  )
+  unpadded_out, unpadded_padding_mask = unpadded
+  assert unpadded_out.shape == (1, 2, config.lm_model_dims)
+  assert int(jnp.sum(~unpadded_padding_mask)) == 2
