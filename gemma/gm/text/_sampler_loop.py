@@ -85,7 +85,7 @@ class SamplingState:
     # Select the slice of the attention mask for the current step.
     # For step == 2, init_cache_length == 5:
     # In:  [1, 1, 1, 0, 0, 1, 1, 1, 1, 1, ..., 1, 1, 1]
-    # Out: [1, 1, 1, 0, 0, 1, 1, 0, 0, 0, ..., 0, 0, 0]
+    # Out: [1, 1, 1, 0, 0, 1, 1, 1, 0, 0, ..., 0, 0, 0]
 
     cache_length = self.full_attention_mask.shape[-1]
 
