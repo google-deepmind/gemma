@@ -63,3 +63,11 @@ def test_seq2seq():
   np.testing.assert_array_equal(out.input, expected_output["input"])
   np.testing.assert_array_equal(out.target, expected_output["target"])
   np.testing.assert_array_equal(out.target_mask, expected_output["target_mask"])
+
+
+def test_seq2seq_empty_prompt():
+  out = gm.data.make_seq2seq_fields(prompt=[], response=[20, 21, 1])
+  np.testing.assert_array_equal(out.input, [20, 21])
+  np.testing.assert_array_equal(out.target, [21, 1])
+  np.testing.assert_array_equal(out.target_mask, [True, True])
+  assert np.issubdtype(out.input.dtype, np.integer)
