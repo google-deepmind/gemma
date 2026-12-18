@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import dataclasses
+import string
 import textwrap
 
 from gemma.gm.data import _functional
@@ -56,7 +57,17 @@ class FormatText(kd.data.ElementWiseTransform):
     object.__setattr__(self, "template", textwrap.dedent(self.template))
 
   def map_element(self, element):
-    return self.template.format(text=element)
+    try:
+      fields = [
+          field_name
+          for _, field_name, _, _ in string.Formatter().parse(self.template)
+          if field_name is not None
+      ]
+    except ValueError:
+      fields = None
+    if fields == ["text"] or (fields is not None and all(f == "text" for f in fields)):
+      return self.template.format(text=element)
+    return self.template.replace("{text}", f"{element}")
 
 
 @dataclasses.dataclass(kw_only=True, frozen=True)
