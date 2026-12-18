@@ -62,15 +62,19 @@ class McpToolHandler(_manager.ToolHandlerBase, epy.ContextManager):
   @contextlib.contextmanager
   def _activate(self) -> Iterator[None]:
     """Activate the tool handler."""
+    entered = False
     try:
       self._run(self.client.__aenter__())
+      entered = True
       yield
     finally:
       try:
-        self._run(self.client.__aexit__(None, None, None))
+        if entered:
+          self._run(self.client.__aexit__(None, None, None))
       finally:
-        self._loop.close()
-        object.__delattr__(self, '_loop')  # Reset the cached_property
+        if '_loop' in self.__dict__:
+          self._loop.close()
+          object.__delattr__(self, '_loop')  # Reset the cached_property
 
   @functools.cached_property
   def _loop(self) -> asyncio.AbstractEventLoop:
