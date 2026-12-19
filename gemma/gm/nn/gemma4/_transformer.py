@@ -377,6 +377,36 @@ class Transformer(nn.Module):
     Returns:
       Transformer(inputs.embeddings).
     """
+    return self._run_blocks(inputs, cache)
+
+  def _run_blocks(
+      self,
+      inputs: _Inputs,
+      cache: _config.Cache | None,
+      *,
+      num_layers: int | None = None,
+      apply_final_norm: bool = True,
+  ) -> tuple[Float['*B L D'], _config.Cache]:
+    """Runs the leading transformer blocks.
+
+    Args:
+      inputs: Input containing embeddings, attention mask, and positions.
+      cache: Attention KV cache or None.
+      num_layers: Optional number of leading blocks to run (defaults to all
+        blocks).
+      apply_final_norm: Whether to apply `final_norm` after the blocks.
+
+    Returns:
+      Hidden states and updated KV cache.
+    """
+    if num_layers is None:
+      blocks = self.blocks
+    else:
+      if not 0 <= num_layers <= len(self.blocks):
+        raise ValueError(
+            f'num_layers must be in [0, {len(self.blocks)}], got {num_layers}.'
+        )
+      blocks = self.blocks[:num_layers]
     x = inputs.embeddings
     per_layer_inputs = inputs.per_layer_inputs
     old_cache = cache or {}
@@ -388,7 +418,7 @@ class Transformer(nn.Module):
       )
     else:
       call_block = _call_decoder_block
-    for i, block in enumerate(self.blocks):
+    for i, block in enumerate(blocks):
       layer_name = f'layer_{i}'
       if self._kv_sharing_enabled(layer_number=i):
         shared_layer_name = f'layer_{self.kv_cache_sharing_patterns[i]}'
@@ -415,7 +445,8 @@ class Transformer(nn.Module):
       )
       new_cache[layer_name] = layer_cache
 
-    x = self.final_norm(x)
+    if apply_final_norm:
+      x = self.final_norm(x)
     return x, new_cache
 
   @functools.partial(

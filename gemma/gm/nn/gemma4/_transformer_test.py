@@ -61,7 +61,7 @@ def test_text_only():
   assert out.logits.shape == (BATCH_SIZE, SEQ_LEN, model.config.num_embed)
 
 
-def _tiny_text_config():
+def _tiny_text_config(num_layers: int = 1):
   base = gemma4_models.Gemma4_E2B(tokens='batch.tokens', text_only=True)
   return dataclasses.replace(
       base.config,
@@ -72,7 +72,7 @@ def _tiny_text_config():
       num_heads=2,
       num_kv_heads=1,
       per_layer_input_dim=0,
-      attention_types=(base.config.attention_types[0],),
+      attention_types=(base.config.attention_types[0],) * num_layers,
       kv_cache_sharing_config=None,
       vision_encoder=None,
       audio_encoder=None,
@@ -224,3 +224,100 @@ def test_remat_blocks_matches_non_remat():
       bool(jnp.all(jnp.isfinite(leaf)))
       for leaf in jax.tree.leaves(dropout_grads)
   )
+
+
+def test_run_blocks_partial_layers():
+  class _PartialTransformer(gt.Transformer):
+
+    def forward_partial(
+        self,
+        tokens: jax.Array,
+        *,
+        num_layers: int | None = None,
+        apply_final_norm: bool = True,
+    ):
+      inputs = self._encode_and_get_inputs(tokens=tokens)
+      return self._run_blocks(
+          inputs,
+          cache=None,
+          num_layers=num_layers,
+          apply_final_norm=apply_final_norm,
+      )
+
+  cfg_3 = _tiny_text_config(num_layers=3)
+  cfg_2 = _tiny_text_config(num_layers=2)
+  float32 = jnp.dtype(jnp.float32)
+  tokens = jnp.array([[1, 2, 3, 4]], dtype=jnp.int32)
+
+  partial_model = _PartialTransformer(config=cfg_3, dtype=float32)
+  partial_vars = partial_model.init(
+      jax.random.key(0),
+      tokens,
+      num_layers=2,
+      apply_final_norm=False,
+      method=partial_model.forward_partial,
+  )
+  assert set(partial_vars['params']) == {'embedder', 'layer_0', 'layer_1'}
+
+  full_3 = gt.Transformer(config=cfg_3, dtype=float32)
+  full_params = full_3.init(jax.random.key(0), tokens=tokens)['params']
+  full_3_out: Any = full_3.apply(
+      {'params': full_params}, tokens=tokens, return_hidden_states=True
+  )
+
+  all_out: Any = partial_model.apply(
+      {'params': full_params},
+      tokens,
+      num_layers=3,
+      apply_final_norm=True,
+      method=partial_model.forward_partial,
+  )
+  all_hidden, all_cache = all_out
+  assert jnp.allclose(all_hidden, full_3_out.hidden_states, atol=1e-5)
+  assert set(all_cache) == {'layer_0', 'layer_1', 'layer_2'}
+
+  full_2 = gt.Transformer(config=cfg_2, dtype=float32)
+  params_2 = {k: v for k, v in full_params.items() if k != 'layer_2'}
+  full_2_out: Any = full_2.apply(
+      {'params': params_2}, tokens=tokens, return_hidden_states=True
+  )
+  two_normed_out: Any = partial_model.apply(
+      {'params': full_params},
+      tokens,
+      num_layers=2,
+      apply_final_norm=True,
+      method=partial_model.forward_partial,
+  )
+  two_normed, two_cache = two_normed_out
+  assert jnp.allclose(two_normed, full_2_out.hidden_states, atol=1e-5)
+  assert set(two_cache) == {'layer_0', 'layer_1'}
+
+  two_raw_out: Any = partial_model.apply(
+      {'params': full_params},
+      tokens,
+      num_layers=2,
+      apply_final_norm=False,
+      method=partial_model.forward_partial,
+  )
+  two_raw, _ = two_raw_out
+  assert not jnp.allclose(two_raw, two_normed)
+
+  zero_out: Any = partial_model.apply(
+      {'params': full_params},
+      tokens,
+      num_layers=0,
+      apply_final_norm=False,
+      method=partial_model.forward_partial,
+  )
+  zero_hidden, zero_cache = zero_out
+  assert not zero_cache
+  assert zero_hidden.shape == (1, 4, cfg_3.embed_dim)
+
+  for invalid in (-1, 4):
+    with pytest.raises(ValueError, match='num_layers'):
+      partial_model.apply(
+          {'params': full_params},
+          tokens,
+          num_layers=invalid,
+          method=partial_model.forward_partial,
+      )
