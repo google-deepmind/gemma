@@ -111,12 +111,15 @@ class ToolSampler(_chat_sampler.ChatSampler):
       model_output = super().chat(
           prompt,
           images=images,
+          audio=audio,
+          audio_lengths=audio_lengths,
           sampling=sampling,
           rng=rng,
           max_new_tokens=max_new_tokens,
           multi_turn=multi_turn,
           print_stream=stream,
           is_legacy_tool_answer=is_legacy_tool_answer,
+          sharding=sharding,
       )
 
       # Detect if the model requested a tool call, and execute it.
@@ -148,8 +151,10 @@ class ToolSampler(_chat_sampler.ChatSampler):
             multi_turn=True,
             sampling=sampling,
             rng=rng,
+            max_new_tokens=max_new_tokens,
             print_stream=stream,
             is_legacy_tool_answer=is_legacy_tool_answer,
+            sharding=sharding,
         )
       else:
         return model_output
