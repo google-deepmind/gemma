@@ -15,7 +15,9 @@
 """NPO loss."""
 
 import dataclasses
+from typing import Any
 
+from gemma.gm.losses import _schedules
 import jax
 import jax.numpy as jnp
 from kauldron import kd
@@ -29,7 +31,8 @@ class NpoLoss(kd.losses.Loss):
   """NPO loss.
 
   Attributes:
-    tau: The temperature of the loss.
+    tau: The temperature of the loss. Either a float or a schedule (a function
+      from step number to value), like `weight`.
     label_smoothing: The label smoothing to apply to the loss.
     tokens: The key to the tokens to predict.
     sequence_mask: The key to the sequence mask.
@@ -45,6 +48,24 @@ class NpoLoss(kd.losses.Loss):
   sequence_mask: kontext.Key = kontext.REQUIRED
   policy_logits: kontext.Key = kontext.REQUIRED
   anchor_logits: kontext.Key = kontext.REQUIRED
+
+  def get_state(  # pyrefly: ignore[bad-override]
+      self, *args, step: Any = None, **kwargs
+  ) -> kd.losses.Loss.State:
+    # Evaluate the `tau` schedule (if any) at `step`.
+    loss = _schedules.resolve_schedules(self, fields=('tau',), step=step)
+    return super(NpoLoss, loss).get_state(*args, step=step, **kwargs)
+
+  def get_state_from_context(  # pyrefly: ignore[bad-override]
+      self, context: Any
+  ) -> kd.losses.Loss.State:
+    # Evaluate the `tau` schedule (if any) at `step`.
+    loss = _schedules.resolve_schedules(
+        self,
+        fields=('tau',),
+        step=kontext.get_by_path(context, self.step, default=None),
+    )
+    return super(NpoLoss, loss).get_state_from_context(context)
 
   @typechecked
   def get_values(
