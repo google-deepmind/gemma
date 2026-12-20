@@ -146,6 +146,9 @@ class Gemma4Sampler:
       soft_token_counts = list(vision_input.soft_token_counts)
 
     max_prompt_len = max(len(t) for t in tokens_list)
+    # In multi-host, each host read different data, so sync to the max length
+    # across all hosts (like `Sampler`).
+    max_prompt_len = _sampler._max_across_hosts(max_prompt_len)  # pylint: disable=protected-access
     tokens = _functional.pad(tokens_list, max_length=max_prompt_len)
     tokens = np.asarray(tokens)
 
