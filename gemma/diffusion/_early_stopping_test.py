@@ -51,6 +51,32 @@ class NoEarlyStopTest(absltest.TestCase):
     )
     np.testing.assert_array_equal(result, [False, False])
 
+  def test_never_stops_arbitrary_batch_dims(self):
+    """NoEarlyStop.should_stop supports unbatched and multi-dim batch shapes."""
+    stopper = _early_stopping.NoEarlyStop()
+
+    unbatched_canvas = jnp.array([1, 2, 3])
+    unbatched_result = stopper.should_stop(
+        step=jnp.int32(0),
+        canvas=unbatched_canvas,
+        previous_canvas=unbatched_canvas,
+        logits=_logits_with_argmax(unbatched_canvas),
+    )
+    self.assertEqual(unbatched_result.shape, ())
+    np.testing.assert_array_equal(unbatched_result, False)
+
+    multi_batch_canvas = jnp.zeros((2, 3, 4), dtype=jnp.int32)
+    multi_batch_result = stopper.should_stop(
+        step=jnp.int32(0),
+        canvas=multi_batch_canvas,
+        previous_canvas=multi_batch_canvas,
+        logits=_logits_with_argmax(multi_batch_canvas),
+    )
+    self.assertEqual(multi_batch_result.shape, (2, 3))
+    np.testing.assert_array_equal(
+        multi_batch_result, np.zeros((2, 3), dtype=bool)
+    )
+
 
 class TokenStabilityEarlyStopTest(parameterized.TestCase):
 

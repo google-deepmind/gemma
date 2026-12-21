@@ -57,8 +57,7 @@ class NoEarlyStop(EarlyStopFn):
       logits: Float['*B L V'],
   ) -> Bool['*B']:
     del step, previous_canvas, logits
-    batch_size = canvas.shape[0]
-    return jnp.zeros(batch_size, dtype=jnp.bool_)
+    return jnp.zeros(canvas.shape[:-1], dtype=jnp.bool_)
 
 
 @dataclasses.dataclass(frozen=True)
