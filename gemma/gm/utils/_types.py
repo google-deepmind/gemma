@@ -171,7 +171,7 @@ class Input:
     Used as the first input token of the model for the auto-regressive sampling.
     """
     x = jnp.take_along_axis(
-        self.tokens_with_mm, self.last_token_pos[:, None], axis=-1  # pyrefly: ignore[bad-argument-type, bad-index]
+        self.tokens_with_mm, self.last_token_pos[:, None], axis=-1  # pyrefly: ignore[bad-argument-type, bad-index, unsupported-operation]
     )
     x = jnp.squeeze(x, axis=-1)
     return x
