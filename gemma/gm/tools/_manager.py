@@ -47,7 +47,7 @@ class ToolHandlerBase(epy.ContextManager, abc.ABC):
       self, prompt: dialog.Conversation
   ) -> dialog.Conversation:
     """Returns the system prompt."""
-    if isinstance(prompt[0], dialog.System):
+    if prompt and isinstance(prompt[0], dialog.System):
       system_prompt = prompt[0]
       prompt = prompt[1:]
     else:
