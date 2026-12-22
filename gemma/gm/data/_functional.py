@@ -135,12 +135,24 @@ def make_seq2seq_fields(
     The input, target and mask, all of length `prompt_len + response_len - 1`.
   """
   # Concatenate the prompt and response tokens.
-  sequence = np.concatenate([prompt, response])
+  prompt_arr = np.asarray(prompt)
+  response_arr = np.asarray(response)
+  if len(prompt_arr) == 0:
+    prompt_arr = np.asarray(prompt_arr, dtype=response_arr.dtype)
+  elif len(response_arr) == 0:
+    response_arr = np.asarray(response_arr, dtype=prompt_arr.dtype)
+  sequence = np.concatenate([prompt_arr, response_arr])
 
   # Create the loss mask.
+  num_prompt_targets = max(len(prompt_arr) - 1, 0)
+  num_response_targets = (
+      len(response_arr)
+      if len(prompt_arr) > 0
+      else max(len(response_arr) - 1, 0)
+  )
   target_mask = np.concatenate([
-      np.zeros((len(prompt) - 1,), dtype=np.bool_),
-      np.ones((len(response),), dtype=np.bool_),
+      np.zeros((num_prompt_targets,), dtype=np.bool_),
+      np.ones((num_response_targets,), dtype=np.bool_),
   ])
 
   return Seq2SeqFields(
