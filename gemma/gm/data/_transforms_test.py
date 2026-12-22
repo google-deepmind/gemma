@@ -47,3 +47,14 @@ def test_add_seq2seq():
   np.testing.assert_array_equal(
       output["target_mask"], expected_output["target_mask"]
   )
+
+
+def test_format_text_json_braces():
+  tr = gm.data.FormatText(template='Return JSON {"answer": "{text}"}')
+  assert tr.map("ok") == 'Return JSON {"answer": "ok"}'
+
+  tr_positional = gm.data.FormatText(template="{} {0} {text}")
+  assert tr_positional.map("ok") == "{} {0} ok"
+
+  tr_escaped = gm.data.FormatText(template='JSON {{"answer": "{text}"}}')
+  assert tr_escaped.map("ok") == 'JSON {"answer": "ok"}'
