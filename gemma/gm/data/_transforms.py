@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import textwrap
 
+from etils.etree import jax as etree  # pylint: disable=g-importing-member
 from gemma.gm.data import _functional
 from gemma.gm.text import _tokenizer
 from grain import python as grain
@@ -165,6 +166,7 @@ class AddSeq2SeqFields(grain.MapTransform):
   # `TRUNCATED` ?
 
   def map(self, element):
+    element = etree.copy(element)
     # Extract the values from the `dict` example.
     # `kontext.get_by_path(element, self.in_prompt)` is equivalent to
     # `element[self.in_prompt]`, but supports nested dicts and dataclasses.

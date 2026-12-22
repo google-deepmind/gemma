@@ -47,3 +47,20 @@ def test_add_seq2seq():
   np.testing.assert_array_equal(
       output["target_mask"], expected_output["target_mask"]
   )
+
+
+def test_add_seq2seq_does_not_mutate_input():
+  tr = gm.data.AddSeq2SeqFields(
+      in_prompt="prompt",
+      in_response="response",
+      out_input="input",
+      out_target="target",
+      out_target_mask="target_mask",
+  )
+  input_ = {
+      "prompt": [10, 11, 12],
+      "response": [20, 1],
+  }
+  output = tr.map(input_)
+  assert set(input_.keys()) == {"prompt", "response"}
+  assert "input" in output
