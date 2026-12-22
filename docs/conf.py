@@ -17,7 +17,8 @@
 Usage (from the root directory):
 
 ```sh
-pip install -e .[docs]
+pip install -r docs/requirements.txt
+pip install -e .
 
 sphinx-build -b html docs/ docs/_build
 ```

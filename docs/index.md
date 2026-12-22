@@ -12,6 +12,8 @@
     colab_tokenizer
     colab_lora_sampling
     colab_lora_finetuning
+    colab_quantization_sampling
+    colab_quantization_aware_training
     peft
     checkpoints
     research
