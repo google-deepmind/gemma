@@ -115,3 +115,17 @@ def test_lora():
       'y3': f32[1, 2, 3],
       'y4': f32[1, 2, 3],
   })
+
+
+def test_lora_einsum_call_time_equation():
+  x = jnp.ones((2, 4))
+  layer = peft.LoRAEinsum(
+      rank=2,
+      wrapped=nn.Einsum(shape=(4, 3), use_bias=False),
+      b_init=nn.initializers.ones_init(),
+  )
+  y, variables = layer.init_with_output(jax.random.key(0), x, 'bi,io->bo')
+
+  params = variables['params']
+  delta = params['lora']['a'] @ params['lora']['b']
+  assert jnp.allclose(y, x @ (params['kernel'] + delta))
