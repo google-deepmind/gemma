@@ -158,20 +158,20 @@ class LoRAEinsum(nn.Module):
   def __call__(self, inputs: Array, einsum_str: str | None = None) -> Array:
     # Warning: Calling multiple times with different `einsum_str` will
     # fail as the decomposition would not be the same.
-    einsum_str = nn.merge_param(
+    adapter_einsum_str = nn.merge_param(
         'einsum_str', self.wrapped.einsum_str, einsum_str
     )
 
     adapter = LoRAEinsumAdapter(
         name='lora',
         rank=self.rank,
-        einsum_str=einsum_str,
+        einsum_str=adapter_einsum_str,
         shape=self.wrapped.shape,
         dtype=self.dtype,
         a_init=self.a_init,
         b_init=self.b_init,
     )
-    return self.wrapped(inputs) + adapter(inputs)
+    return self.wrapped(inputs, einsum_str=einsum_str) + adapter(inputs)
 
 
 class LoRADenseGeneralAdapter(nn.Module):
