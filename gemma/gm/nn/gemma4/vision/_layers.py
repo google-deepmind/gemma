@@ -98,10 +98,13 @@ class VisionExit(nn.Module):
     d_model: The model dimension.
     output_length: The embed will be spatially avg-pooled to this output length.
       Can be an int or tuple of ints for multiple output lengths.
+    pooling_kernel_size: Optional expected pooling kernel size enforced against
+      output_length (or max(output_length) when output_length is a tuple).
   """
 
   d_model: int
   output_length: int | tuple[int, ...] = 256
+  pooling_kernel_size: int | None = None
   param_dtype: jnp.dtype = jnp.float32  # pyrefly: ignore[bad-assignment]
 
   @typechecked
@@ -111,6 +114,7 @@ class VisionExit(nn.Module):
       *,
       positions_xy: Int['B L 2'] | None = None,
       length: int,
+      pooling_kernel_size: int | None = None,
   ) -> tuple[Float['B l D'], Bool['B l'] | None]:
     cur_length = x.shape[1]
     if cur_length == length:
@@ -126,7 +130,10 @@ class VisionExit(nn.Module):
     if positions_xy is not None:
       # Position-based pooling
       x_pooled, mask = _utils.avg_pool_by_positions(
-          x, positions_xy=positions_xy, length=length
+          x,
+          positions_xy=positions_xy,
+          length=length,
+          pooling_kernel_size=pooling_kernel_size,
       )
       return x_pooled, mask
 
@@ -162,10 +169,14 @@ class VisionExit(nn.Module):
       *,
       positions_xy: Int['B L 2'] | None = None,
       length: int,
+      pooling_kernel_size: int | None = None,
   ) -> tuple[Float['B l D'], Bool['B l'] | None]:
     """Apply vision exit processing for a single output length."""
     x, mask = self._maybe_downsample(
-        x, positions_xy=positions_xy, length=length
+        x,
+        positions_xy=positions_xy,
+        length=length,
+        pooling_kernel_size=pooling_kernel_size,
     )
 
     x = x * jnp.sqrt(self.d_model)
@@ -195,10 +206,22 @@ class VisionExit(nn.Module):
     lens = output_length_overrides or self.output_length
     if isinstance(lens, int):
       lens = (lens,)
+    checked_length = (
+        self.output_length
+        if isinstance(self.output_length, int)
+        else max(self.output_length)
+    )
     finfo = jnp.finfo(x.dtype)
     x = jax.lax.reduce_precision(x, finfo.nexp, finfo.nmant)
     return tuple(
-        self._single_call(x, positions_xy=positions_xy, length=length)
+        self._single_call(
+            x,
+            positions_xy=positions_xy,
+            length=length,
+            pooling_kernel_size=(
+                self.pooling_kernel_size if length == checked_length else None
+            ),
+        )
         for length in lens
         if length <= x.shape[1]
     )

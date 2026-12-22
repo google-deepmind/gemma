@@ -63,6 +63,7 @@ class VisionEncoder(nn.Module):
     self.exit = _layers.VisionExit(
         d_model=self.d_model,
         output_length=self.output_length,
+        pooling_kernel_size=self.pooling_kernel_size,
     )
     if self.standardize_embeddings:
       self.standardize = _layers.Standardize(name='standardize')
@@ -129,7 +130,7 @@ def patchify_and_pad(
     images: list[jnp.ndarray],
     patch_size: int = 16,
     max_patches: int | None = None,
-    max_soft_tokens: int = 1120,
+    max_soft_tokens: int = 280,
     pooling_kernel_size: int = 3,
 ) -> tuple[jnp.ndarray, jnp.ndarray, list[int]]:
   """Patchify variable-size images and pad to a common sequence length.

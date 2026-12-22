@@ -17,6 +17,7 @@
 from gemma.gm.nn.gemma4.vision import _utils
 import jax
 import jax.numpy as jnp
+import pytest
 
 
 def test_avg_pool_by_positions():
@@ -59,3 +60,31 @@ def test_avg_pool_by_positions_variable_aspect():
 
   assert pooled.shape == (batch, length, dim)
   assert mask.shape == (batch, length)
+
+
+def test_avg_pool_by_positions_matching_kernel_size():
+  """Tests valid pooling_kernel_size passes (2520 -> 280, k=3)."""
+  batch, width, height, dim = 1, 60, 42, 4
+  seq_len = width * height
+  length = 280
+  x = jnp.zeros((batch, seq_len, dim))
+  positions_xy = jnp.array(
+      [[[i % width, i // width] for i in range(seq_len)] for _ in range(batch)]
+  )
+  pooled, mask = _utils.avg_pool_by_positions(
+      x, positions_xy=positions_xy, length=length, pooling_kernel_size=3
+  )
+  assert pooled.shape == (batch, length, dim)
+  assert mask.shape == (batch, length)
+
+
+def test_avg_pool_by_positions_mismatched_kernel_size_raises():
+  """Tests mismatched pooling_kernel_size raises (10080 -> 280, k=6 != 3)."""
+  batch, seq_len, dim = 1, 10080, 4
+  length = 280
+  x = jnp.zeros((batch, seq_len, dim))
+  positions_xy = jnp.zeros((batch, seq_len, 2), dtype=jnp.int32)
+  with pytest.raises(ValueError, match='pooling kernel size'):
+    _utils.avg_pool_by_positions(
+        x, positions_xy=positions_xy, length=length, pooling_kernel_size=3
+    )

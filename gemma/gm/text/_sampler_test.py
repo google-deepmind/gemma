@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import types
 from unittest import mock
 from gemma import gm
+from gemma.gm.text import _gemma4_sampler
 from gemma.gm.text import _sampler
 from gemma.gm.text import _sampler_loop
 import jax
@@ -145,3 +147,65 @@ def test_chat_sampler_non_gemma4_dispatch():
     assert isinstance(output, str)
   # Verify sampler.sample was called (not gemma4_sampler.sample).
   mock_sample.assert_called_once()
+
+
+def _make_dummy_gemma4_model(num_mm_tokens_per_image: int | None):
+  vision_encoder = (
+      types.SimpleNamespace(num_mm_tokens_per_image=num_mm_tokens_per_image)
+      if num_mm_tokens_per_image is not None
+      else None
+  )
+  return types.SimpleNamespace(
+      INFO=types.SimpleNamespace(tokenizer_version=4),
+      config=types.SimpleNamespace(vision_encoder=vision_encoder),
+  )
+
+
+def test_gemma4_sampler_max_soft_tokens_defaults():
+  tokenizer = gm.testing.DummyTokenizer()
+
+  for output_len in (280, 1120):
+    model = _make_dummy_gemma4_model(output_len)
+    sampler = _gemma4_sampler.Gemma4Sampler(
+        model=model,  # pyrefly: ignore[bad-argument-type]
+        params={},
+        tokenizer=tokenizer,
+    )
+    assert sampler.max_soft_tokens == output_len
+
+  no_vision_model = _make_dummy_gemma4_model(None)
+  sampler = _gemma4_sampler.Gemma4Sampler(
+      model=no_vision_model,  # pyrefly: ignore[bad-argument-type]
+      params={},
+      tokenizer=tokenizer,
+  )
+  assert sampler.max_soft_tokens == 280
+
+  custom_sampler = _gemma4_sampler.Gemma4Sampler(
+      model=_make_dummy_gemma4_model(280),  # pyrefly: ignore[bad-argument-type]
+      params={},
+      tokenizer=tokenizer,
+      max_soft_tokens=560,
+  )
+  assert custom_sampler.max_soft_tokens == 560
+
+
+def test_chat_sampler_max_soft_tokens_defaults():
+  tokenizer = gm.testing.DummyTokenizer()
+
+  for output_len, expected in ((280, 280), (1120, 1120), (None, 280)):
+    chat_sampler = gm.text.ChatSampler(
+        model=_make_dummy_gemma4_model(output_len),  # pyrefly: ignore[bad-argument-type]
+        params={},
+        tokenizer=tokenizer,
+    )
+    assert chat_sampler.max_soft_tokens is None
+    assert chat_sampler.gemma4_sampler.max_soft_tokens == expected
+
+  explicit_sampler = gm.text.ChatSampler(
+      model=_make_dummy_gemma4_model(280),  # pyrefly: ignore[bad-argument-type]
+      params={},
+      tokenizer=tokenizer,
+      max_soft_tokens=560,
+  )
+  assert explicit_sampler.gemma4_sampler.max_soft_tokens == 560
