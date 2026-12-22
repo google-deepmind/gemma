@@ -25,6 +25,7 @@ def avg_pool_by_positions(
     *,
     positions_xy: Int['B L 2'],
     length: int,
+    pooling_kernel_size: int | None = None,
 ) -> tuple[Float['B l D'], Bool['B l']]:
   """2D spatial pooling according to patch positions.
 
@@ -35,6 +36,8 @@ def avg_pool_by_positions(
     x: Input embeddings [batch, seq_len, dim].
     positions_xy: Patch positions as (x, y) coordinates [batch, seq_len, 2].
     length: Target output sequence length.
+    pooling_kernel_size: Expected pooling kernel size. If provided, raises
+      ValueError when the inferred kernel size does not match.
 
   Returns:
     Tuple of:
@@ -43,6 +46,11 @@ def avg_pool_by_positions(
   """
   k = int((x.shape[1] // length) ** 0.5)
   assert k * k * length == x.shape[1], f'Cannot pool {x.shape=} to {length=}'
+  if pooling_kernel_size is not None and k != pooling_kernel_size:
+    raise ValueError(
+        f'Inferred pooling kernel size {k} (from {x.shape[1]} patches to '
+        f'{length} tokens) does not match {pooling_kernel_size=}.'
+    )
 
   max_x = positions_xy[..., 0].max(axis=-1, keepdims=True) + 1
   kernel_idxs = jnp.floor_divide(positions_xy, k)

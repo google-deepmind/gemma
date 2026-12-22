@@ -59,7 +59,8 @@ class Gemma4Sampler:
     max_out_length: Maximum output buffer length.
     pad_length: Pad lengths for static shapes.
     patch_size: Patch size for vision encoder.
-    max_soft_tokens: Maximum soft tokens per image.
+    max_soft_tokens: Maximum soft tokens per image. Defaults to the model's
+      vision encoder output_length (280).
     pooling_kernel_size: Pooling kernel size.
     audio_sample_rate: Audio sample rate in Hz.
     audio_seq_length: Maximum audio sequence length.
@@ -77,7 +78,7 @@ class Gemma4Sampler:
   max_out_length: int = 2048
   pad_length: None | int | tuple[int, ...] = (256, 512, 1024)
   patch_size: int = 16
-  max_soft_tokens: int = 1120
+  max_soft_tokens: int | None = None
   pooling_kernel_size: int = 3
   audio_sample_rate: int = 16000
   audio_seq_length: int = 750
@@ -93,6 +94,17 @@ class Gemma4Sampler:
           self,
           "tokenizer",
           _tokenizer.Tokenizer.from_version(self.model.INFO.tokenizer_version),
+      )
+    if self.max_soft_tokens is None:
+      vision_encoder = getattr(
+          getattr(self.model, 'config', None), 'vision_encoder', None
+      )
+      object.__setattr__(
+          self,
+          'max_soft_tokens',
+          vision_encoder.num_mm_tokens_per_image
+          if vision_encoder is not None
+          else 280,
       )
 
   def sample(
@@ -273,6 +285,7 @@ class Gemma4Sampler:
       images: list[np.ndarray | Image.Image],
   ) -> gemma4_transformer.PreprocessedVisionInput:
     """Preprocess images."""
+    assert self.max_soft_tokens is not None
     patches, positions_xy, soft_token_counts = (
         _preprocessing.preprocess_and_patchify(
             images,

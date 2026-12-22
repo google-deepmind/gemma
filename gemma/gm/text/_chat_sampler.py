@@ -100,7 +100,8 @@ class ChatSampler:
       you have a task where the model generates really long outputs.
     pad_length: Pad lengths for static shapes (Gemma 4 only).
     patch_size: Patch size for vision encoder (Gemma 4 only).
-    max_soft_tokens: Maximum soft tokens per image (Gemma 4 only).
+    max_soft_tokens: Maximum soft tokens per image (Gemma 4 only). Defaults to
+      the model's vision encoder output_length (280).
     pooling_kernel_size: Pooling kernel size (Gemma 4 only).
     audio_sample_rate: Audio sample rate in Hz (Gemma 4 only).
     audio_seq_length: Maximum audio sequence length (Gemma 4 only).
@@ -130,7 +131,7 @@ class ChatSampler:
   # Gemma 4-specific fields (ignored for non-Gemma4 models).
   pad_length: None | int | tuple[int, ...] = (256, 512, 1024)
   patch_size: int = 16
-  max_soft_tokens: int = 1120
+  max_soft_tokens: int | None = None
   pooling_kernel_size: int = 3
   audio_sample_rate: int = 16000
   audio_seq_length: int = 750

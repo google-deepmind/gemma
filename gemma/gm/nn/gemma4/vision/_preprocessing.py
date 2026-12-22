@@ -125,7 +125,7 @@ def _to_rgb_uint8(image: np.ndarray | Image.Image) -> np.ndarray:
 def preprocess_image(
     image: np.ndarray | Image.Image,
     patch_size: int = 16,
-    max_soft_tokens: int = 1120,
+    max_soft_tokens: int = 280,
     pooling_kernel_size: int = 3,
 ) -> jnp.ndarray:
   """Preprocesses a single image for the VisionEncoder.
@@ -171,7 +171,7 @@ def predict_soft_token_count(
     height: int,
     width: int,
     patch_size: int = 16,
-    max_soft_tokens: int = 1120,
+    max_soft_tokens: int = 280,
     pooling_kernel_size: int = 3,
 ) -> int:
   """Predicts the number of soft tokens for an image of given dimensions.
@@ -206,7 +206,7 @@ def predict_soft_token_count(
 def preprocess_images(
     images: list[np.ndarray | Image.Image],
     patch_size: int = 16,
-    max_soft_tokens: int = 1120,
+    max_soft_tokens: int = 280,
     pooling_kernel_size: int = 3,
 ) -> tuple[list[jnp.ndarray], list[int]]:
   """Preprocess a batch of variable-size images.
@@ -241,7 +241,7 @@ def preprocess_images(
 def preprocess_and_patchify(
     images: list[np.ndarray | Image.Image],
     patch_size: int = 16,
-    max_soft_tokens: int = 1120,
+    max_soft_tokens: int = 280,
     pooling_kernel_size: int = 3,
 ) -> tuple[jnp.ndarray, jnp.ndarray, list[int]]:
   """Preprocess variable-size images and patchify+pad for the encoder.
