@@ -115,7 +115,8 @@ class Gemma4Sampler:
       prompt: Text prompt(s). Use `<|image|>` as image placeholder.
       images: List of raw images (numpy arrays or PIL Images) of any size.
       audio: List of audio arrays or None.
-      audio_lengths: List of audio lengths or None.
+      audio_lengths: Valid sample count for each audio clip, in the range
+        [0, len(clip)]. Defaults to the full length of each clip.
       max_new_tokens: Maximum new tokens to generate.
       sampling: Sampling method override.
       rng: Random seed or PRNGKey.
@@ -126,6 +127,17 @@ class Gemma4Sampler:
     Returns:
       The sampled output.
     """
+    if audio_lengths is not None:
+      clips = audio or []
+      if len(audio_lengths) != len(clips):
+        raise ValueError('audio_lengths must contain one length per audio clip.')
+      for i, (length, clip) in enumerate(zip(audio_lengths, clips, strict=True)):
+        if not 0 <= length <= len(clip):
+          raise ValueError(
+              f'audio_lengths[{i}] must be between 0 and {len(clip)},'
+              f' got {length}.'
+          )
+
     sampling = sampling or self.sampling
     rng = _sampler._normalize_rng(rng)  # pylint: disable=protected-access
 
