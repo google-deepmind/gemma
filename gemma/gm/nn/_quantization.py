@@ -22,6 +22,8 @@ from flax import linen as nn
 from flax.linen import dtypes as flax_dtypes
 from gemma import peft
 from gemma.gm.nn import _layers
+from gemma.gm.nn.gemma3n import _layers as _gemma3n_layers
+from gemma.gm.nn.gemma4 import _layers as _gemma4_layers
 from gemma.peft import _quantization
 import jax
 from jax import numpy as jnp
@@ -133,7 +135,7 @@ def _replace_by_simulated_quantization(
       return peft.SimulateQuantizedDense(wrapped=module, method=method)
     case nn.Einsum():
       return peft.SimulateQuantizedEinsum(wrapped=module, method=method)
-    case _layers.Einsum():
+    case _layers.Einsum() | _gemma3n_layers.Einsum() | _gemma4_layers.Einsum():
       # This hack is required because the FeedForward layer call two different
       # Einsum with using `nn.share_scope`, so the two wrappers need a different
       # name.
@@ -170,14 +172,14 @@ def _replace_by_int(module: nn.Module, dtype: jnp.dtype):
 
 
 class _SimulateQuantizedEinsum(nn.Module):
-  """LoRA wrapper around a Gemma Einsum."""
+  """Simulated quantization wrapper around a Gemma Einsum."""
 
   _: dataclasses.KW_ONLY
   shape: tuple[int, ...]
   weight_name: str
   method: peft.QuantizationMethod
   kernel_init: nn.initializers.Initializer = nn.initializers.normal()
-  wrapped: _layers.Einsum
+  wrapped: _layers.Einsum | _gemma3n_layers.Einsum | _gemma4_layers.Einsum
 
   def __post_init__(self):
     super().__post_init__()
@@ -206,6 +208,14 @@ class _SimulateQuantizedEinsum(nn.Module):
   def __call__(self, eqn: str, x: jax.Array) -> jax.Array:
     eqn = self.process_einsum_str(eqn)
     kernel = self.param(self.weight_name, self.kernel_init, self.shape)
+    # Gemma 4 checkpoints store the feed-forward weights as `{'w': kernel}` (see
+    # `gemma4._layers.Einsum`).
+    if isinstance(kernel, dict):
+      kernel = kernel['w']
+    # Only the Gemma 3n and Gemma 4 layers have a weight scale.
+    w_scale = getattr(self.wrapped, 'w_scale', None)
+    if w_scale is not None:
+      kernel *= w_scale
     x, kernel, _ = flax_dtypes.promote_dtype(x, kernel, None, dtype=x.dtype)
 
     kernel = peft.simulate_quantize(kernel, self.method)
