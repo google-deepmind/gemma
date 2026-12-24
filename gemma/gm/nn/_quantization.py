@@ -37,6 +37,10 @@ class QuantizationAwareWrapper(nn.Module):
   replaced by their quantization aware training versions. See `gemma.peft`
   documentation for more details.
 
+  `Q4_0` and `Q4_0_TRANSPOSE` need blocks of 32 weights. The Gemma `Einsum`
+  layers whose weight does not fit (e.g. the `modality_router` of Gemma 3n) stay
+  in float with these methods.
+
   Attributes:
     method: The quantization method to use.
     model: The model to wrap.
@@ -127,6 +131,19 @@ class IntWrapper(nn.Module):
     return getattr(self.model, name)
 
 
+def _has_full_blocks(
+    shape: tuple[int, ...], method: peft.QuantizationMethod
+) -> bool:
+  """Returns whether a weight can be split in the blocks of the method."""
+  match method:
+    case peft.QuantizationMethod.Q4_0:
+      return shape[-1] % _quantization._QUANTIZATION_BLOCK_SIZE == 0  # pylint: disable=protected-access
+    case peft.QuantizationMethod.Q4_0_TRANSPOSE:
+      return shape[-2] % _quantization._QUANTIZATION_BLOCK_SIZE == 0  # pylint: disable=protected-access
+    case _:
+      return True
+
+
 def _replace_by_simulated_quantization(
     module: nn.Module, *, method: peft.QuantizationMethod
 ):
@@ -136,6 +153,8 @@ def _replace_by_simulated_quantization(
     case nn.Einsum():
       return peft.SimulateQuantizedEinsum(wrapped=module, method=method)
     case _layers.Einsum() | _gemma3n_layers.Einsum() | _gemma4_layers.Einsum():
+      if not _has_full_blocks(module.shape, method):
+        return module
       # This hack is required because the FeedForward layer call two different
       # Einsum with using `nn.share_scope`, so the two wrappers need a different
       # name.
