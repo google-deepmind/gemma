@@ -72,16 +72,17 @@ def _mock_flax_module_param() -> None:
       self: nn.Module,
       name: str,
       init_fn,  # : Callable[..., Any],
-      shape: tuple[int, ...],
-      dtype: _DType | None = None,
-      **kwargs,
+      *init_args,
+      **init_kwargs,
   ):
-    if _should_replace_dtype(module=self, stack=_dtypes_stack):
-      del dtype  # The dtype is overwritten by the contextmanager
-      state = _dtypes_stack.stack[-1]
-      return param(self, name, init_fn, shape, **kwargs, dtype=state.dtype)
-    else:
-      return param(self, name, init_fn, shape, dtype, **kwargs)
+    # Like in Flax, `init_fn` can have any arguments. Only the params created
+    # with `init_fn(rng, shape, dtype)` are converted.
+    has_shape = 'shape' in init_kwargs or len(init_args) in (1, 2)
+    if has_shape and _should_replace_dtype(module=self, stack=_dtypes_stack):
+      # The dtype is overwritten by the contextmanager
+      init_args = init_args[:1]
+      init_kwargs = {**init_kwargs, 'dtype': _dtypes_stack.stack[-1].dtype}
+    return param(self, name, init_fn, *init_args, **init_kwargs)
 
   nn.Module.param = decorated  # pyrefly: ignore[bad-assignment]
 
