@@ -39,7 +39,7 @@ dependencies = [
     "einops",
     "grain ; sys_platform != 'win32'",
     "hackable-diffusion @ git+https://github.com/google/hackable_diffusion.git",
-    "jax",
+    "jax>=0.7.2",  # `jax.make_user_context`
     "jaxtyping",
     "kaggle",
     "kauldron>=1.4.4",

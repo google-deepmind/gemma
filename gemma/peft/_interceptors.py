@@ -20,10 +20,17 @@ import abc
 import collections
 import contextlib
 import dataclasses
-from typing import Any, Callable, Iterable
+import functools
+from typing import Any, Callable, Hashable, Iterable
 
 from etils import epy
 from flax import linen as nn
+import jax
+
+# The cache of `nn.jit` ignores the active interceptors. This context adds the
+# `replace_module_fn` of each active `ModuleInterceptor` to the `jax.jit` cache
+# key, so a model with `nn.jit` does not reuse the trace of another function.
+_active_replace_fns = jax.make_user_context(default_value=())
 
 
 class Interceptor(epy.ContextManager, abc.ABC):
@@ -73,6 +80,10 @@ class ModuleInterceptor(Interceptor):
   with ModuleInterceptor(_replace_dense_by_lora):
     y = model(x)
   ```
+
+  A `jax.jit` function is traced again for each new `replace_module_fn`. To
+  avoid this, use the same function for each call, or a `functools.partial` of
+  it with hashable arguments, and not a new lambda.
   """
 
   replace_module_fn: Callable[[nn.Module], nn.Module]
@@ -86,6 +97,14 @@ class ModuleInterceptor(Interceptor):
   _id_to_not_recurse_to_count: dict[int, int] = dataclasses.field(
       default_factory=lambda: collections.defaultdict(int), init=False
   )
+
+  def __contextmanager__(self) -> Iterable[Any]:
+    key = _cache_key(self.replace_module_fn)
+    with (
+        _active_replace_fns((*_active_replace_fns.value, key)),
+        super().__contextmanager__(),
+    ):
+      yield
 
   def interceptor(
       self,
@@ -131,6 +150,21 @@ class ModuleInterceptor(Interceptor):
     finally:
       for id_ in ids:
         self._id_to_not_recurse_to_count[id_] -= 1
+
+
+def _cache_key(fn: Callable[..., Any]) -> Hashable:
+  """Returns a key that is equal for two `partial` with the same arguments."""
+  key = fn
+  try:
+    if isinstance(fn, functools.partial):
+      leaves, treedef = jax.tree.flatten((fn.args, fn.keywords))
+      # The types separate equal values such as `1`, `1.0` and `True`.
+      key = (fn.func, tuple((type(leaf), leaf) for leaf in leaves), treedef)
+    hash(key)
+  except (TypeError, ValueError):
+    # An array, or a dict with keys that jax cannot sort: always trace.
+    return object()
+  return key
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
