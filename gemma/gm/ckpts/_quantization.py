@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from gemma.gm.typing import _common
@@ -27,14 +28,16 @@ def convert_to_qat_checkpoint(
 ) -> _common.Params:
   """map regular checkpoint to QAT checkpoint."""
 
+  def has_leaf_weight(data: Mapping[str, Any], key: str) -> bool:
+    return key in data and not isinstance(data[key], Mapping)
+
   def is_leaf(data: Any) -> bool:
-    if isinstance(data, (jax.Array, jax.ShapeDtypeStruct)):
-      return True
-    if checkpoint_kernel_key in data:
-      return True
-    if 'gating_einsum' in data or 'linear' in data:
-      return True
-    return False
+    if not isinstance(data, Mapping):
+      return False
+    return any(
+        has_leaf_weight(data, key)
+        for key in (checkpoint_kernel_key, 'gating_einsum', 'linear')
+    )
 
   def quantize_leaf(data: Any, key: str) -> Any:
     new_kernel = data[key]
@@ -47,18 +50,27 @@ def convert_to_qat_checkpoint(
     return new_data
 
   def convert_leaf(data: Any) -> Any:
-    if isinstance(data, (jax.Array, jax.ShapeDtypeStruct)):
+    if not isinstance(data, Mapping):
       return data
-    if checkpoint_kernel_key in data:
-      data = quantize_leaf(data, checkpoint_kernel_key)
+    new_data = {}
+    for k, v in data.items():
+      if isinstance(v, Mapping):
+        new_data[k] = convert_to_qat_checkpoint(
+            v, checkpoint_kernel_key=checkpoint_kernel_key
+        )
+      else:
+        new_data[k] = v
+    if has_leaf_weight(new_data, checkpoint_kernel_key):
+      new_data = quantize_leaf(new_data, checkpoint_kernel_key)
     # This hack is required because the FeedForward layer call two different
     # Einsum with using `nn.share_scope`, so the two wrappers need a different
     # name. Weights are not stored under any kernel key and are isntead under
     # the following names.
-    if 'gating_einsum' in data or 'linear' in data:
-      data = quantize_leaf(data, 'gating_einsum')
-      data = quantize_leaf(data, 'linear')
-    return data
+    if has_leaf_weight(new_data, 'gating_einsum'):
+      new_data = quantize_leaf(new_data, 'gating_einsum')
+    if has_leaf_weight(new_data, 'linear'):
+      new_data = quantize_leaf(new_data, 'linear')
+    return new_data
 
   params = jax.tree.map(convert_leaf, params, is_leaf=is_leaf)
   return params
