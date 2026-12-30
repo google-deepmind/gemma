@@ -333,6 +333,7 @@ class Transformer(nn.Module):
           audio_lengths=audio_lengths,
           positions=positions,
           attention_mask=attention_mask,
+          cache=cache,
           audio_soft_token_counts=audio_soft_token_counts,
       )
       del positions, attention_mask
@@ -483,6 +484,7 @@ class Transformer(nn.Module):
       audio_lengths=None,
       attention_mask=None,
       positions=None,
+      cache: _config.Cache | None = None,
       audio_soft_token_counts=None,
       ignore_ple_tokens: bool = False,
   ) -> _Inputs:
@@ -519,15 +521,15 @@ class Transformer(nn.Module):
 
       # For models with use_bidirectional_attention='vision' (26B_A4B/31B),
       # create a separate sliding attention mask with bidirectional attention
-      # for image tokens within the same image block.
+      # for image tokens within the same image block, preserving any caller
+      # mask (e.g. multi-turn KV cache masks or packed SFT document masks).
       sliding_attention_mask = None
       if self.config.use_bidirectional_attention == 'vision':
         bidirectional_mask = tokens == _token_utils.SOFT_TOKEN_PLACEHOLDER
-        sliding_attention_mask = (
-            _attention_mask.make_causal_bidirectional_attention_mask(
-                inputs_mask,
-                bidirectional_mask=bidirectional_mask,
-            )
+        sliding_attention_mask = _add_vision_bidirectional_attention_mask(
+            attention_mask=attention_mask,
+            bidirectional_mask=bidirectional_mask,
+            cache=cache,
         )
 
       if self.config.per_layer_input_dim:
@@ -714,6 +716,57 @@ class Transformer(nn.Module):
       return self.config.override_kv_shared_ffw_hidden
     else:
       return self.config.hidden_dim
+
+
+def _add_vision_bidirectional_attention_mask(
+    *,
+    attention_mask: Bool['B L cache_length'],
+    bidirectional_mask: Bool['B L'],
+    cache: _config.Cache | None = None,
+) -> Bool['B L cache_length']:
+  """Adds within-image bidirectional attention onto an existing attention mask.
+
+  Preserves the shape (`[B, L, cache_length]`) and existing masking (such as
+  previous-turn KV cache masks or packed-document SFT masks) of
+  `attention_mask`, while enabling bidirectional attention within each
+  contiguous block of image soft tokens in the current sequence.
+  """
+  batch_size, seq_len, cache_length = attention_mask.shape
+  block_indices = _attention_mask._make_block_mask_indices(bidirectional_mask)  # pylint: disable=protected-access
+  same_block = (block_indices[:, None, :] == block_indices[:, :, None]) & (
+      block_indices[:, :, None] > 0
+  )
+
+  end_index = None
+  if cache:
+    end_index = next(
+        (v['end_index'] for v in cache.values() if 'end_index' in v), None
+    )
+
+  if end_index is None:
+    local_mask = attention_mask
+    key_active = jnp.diagonal(local_mask, axis1=-2, axis2=-1)
+    bidir_update = (
+        same_block & local_mask.swapaxes(-1, -2) & key_active[:, None, :]
+    )
+    return jnp.logical_or(attention_mask, bidir_update)
+
+  end_index = jnp.broadcast_to(
+      jnp.reshape(jnp.asarray(end_index), (-1,)), (batch_size,)
+  )
+  col_idx = (end_index[:, None] + jnp.arange(seq_len)[None, :]) % cache_length
+  local_mask = jnp.take_along_axis(
+      attention_mask, col_idx[:, None, :], axis=-1
+  )
+  key_active = jnp.diagonal(local_mask, axis1=-2, axis2=-1)
+  bidir_update = (
+      same_block & local_mask.swapaxes(-1, -2) & key_active[:, None, :]
+  )
+  batch_indices = jnp.arange(batch_size)[:, None, None]
+  query_indices = jnp.arange(seq_len)[None, :, None]
+  return attention_mask.at[
+      batch_indices, query_indices, col_idx[:, None, :]
+  ].set(jnp.logical_or(local_mask, bidir_update))
 
 
 def _make_dummy_images(
