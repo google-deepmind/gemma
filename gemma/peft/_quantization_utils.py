@@ -115,7 +115,13 @@ def quantize(
         checkpoint_kernel_key
     ].shape
   except KeyError:
-    head_dim, d_model = -1, -1
+    try:
+      # Models with `num_heads == num_kv_heads` use a fused `qkv_einsum`.
+      # pyrefly: ignore[unsupported-operation]
+      qkv_einsum = params['layer_0']['attn']['qkv_einsum']
+      _, head_dim, d_model, _ = qkv_einsum[checkpoint_kernel_key].shape
+    except KeyError:
+      head_dim, d_model = -1, -1
 
   def quantize_leaf(data: Any, key: str) -> Any:
     new_kernel, scales = quantization_func(
@@ -261,8 +267,10 @@ def _get_axis_to_reduce_from_weight_shape(
       return (1,)
     if shape[0] == head_dim and shape[2] == d_model:  # att out einsum
       return (0, 1)
-    if shape[2] == d_model:  # gate einsum
+    if shape[2] == d_model:  # gate einsum (`transpose_gating_einsum=True`)
       return (2,)
+    if shape[1] == d_model:  # gate einsum (`transpose_gating_einsum=False`)
+      return (1,)
     raise ValueError(f'Unsupported weight shape: {shape}')
   if len(shape) == 4:
     return (2,)
