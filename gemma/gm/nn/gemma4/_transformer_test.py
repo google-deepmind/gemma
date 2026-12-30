@@ -321,3 +321,147 @@ def test_run_blocks_partial_layers():
           num_layers=invalid,
           method=partial_model.forward_partial,
       )
+
+
+def test_vision_bidirectional_mask_multiturn_packed_and_wraparound():
+  from gemma.gm.utils import _attention_mask  # pylint: disable=g-import-not-at-top
+  from gemma.gm.vision import _token_utils  # pylint: disable=g-import-not-at-top
+
+  class _StubVisionTransformer(gt.Transformer):
+
+    def _merge_mm_embeddings(self, *, tokens, embeddings, images):
+      del tokens, images
+      return embeddings
+
+    def encode_only(self, *, tokens, images=None, attention_mask=None,
+                    positions=None, cache=None):
+      return self._encode_and_get_inputs(
+          tokens=tokens,
+          images=images,
+          attention_mask=attention_mask,
+          positions=positions,
+          cache=cache,
+      )
+
+  cfg = dataclasses.replace(
+      _tiny_text_config(num_layers=2),
+      sliding_window_size=16,
+      attention_types=(
+          _modules.AttentionType.LOCAL_SLIDING,
+          _modules.AttentionType.GLOBAL,
+      ),
+      use_bidirectional_attention='vision',
+  )
+  model = _StubVisionTransformer(config=cfg, dtype=jnp.float32)
+  dummy_vision = gt.PreprocessedVisionInput(
+      patches=jnp.zeros((1, 4, 3), dtype=jnp.float32),
+      positions_xy=jnp.zeros((1, 4, 2), dtype=jnp.int32),
+      soft_token_counts=(2,),
+  )
+  params = model.init(jax.random.key(0), tokens=jnp.ones((1, 4), dtype=jnp.int32))['params']
+  p = _token_utils.SOFT_TOKEN_PLACEHOLDER
+
+  # 1. Turn 1 equivalence (attention_mask=None, cache=None).
+  t1_tokens = jnp.array([[1, p, p, p, 2, 0]], dtype=jnp.int32)
+  t1_inputs: Any = model.apply(
+      {'params': params},
+      tokens=t1_tokens,
+      images=dummy_vision,
+      method=model.encode_only,
+  )
+  expected_t1 = _attention_mask.make_causal_bidirectional_attention_mask(
+      t1_tokens != 0, bidirectional_mask=(t1_tokens == p)
+  )
+  assert bool(jnp.array_equal(t1_inputs.sliding_attention_mask, expected_t1))
+
+  # 2. Turn 2+ bucketed prefill with cache_length > L and batched end_index.
+  cache_len, seq_len = 16, 6
+  cache = model.init_cache(batch_size=2, dtype=jnp.float32, cache_length=cache_len)
+  end_indices = jnp.array([4, 6], dtype=jnp.int32)
+  for layer_cache in cache.values():
+    layer_cache['end_index'] = end_indices
+    layer_cache['positions'] = jnp.broadcast_to(
+        jnp.arange(cache_len, dtype=jnp.int32)[None, :], (2, cache_len)
+    )
+  tokens = jnp.array(
+      [[1, p, p, p, 2, 0], [3, 4, p, p, 5, 6]], dtype=jnp.int32
+  )
+  positions = jnp.stack([jnp.arange(seq_len) + 4, jnp.arange(seq_len) + 6])
+  attn_mask = jnp.zeros((2, seq_len, cache_len), dtype=jnp.bool_)
+  for b, used in enumerate((4, 6)):
+    attn_mask = attn_mask.at[b, :, :used].set(True)
+    local = jnp.tril(jnp.ones((seq_len, seq_len), dtype=jnp.bool_))
+    local = local & (tokens[b] != 0)[None, :]
+    attn_mask = attn_mask.at[b, :, used : used + seq_len].set(local)
+
+  dummy_vision_b2 = gt.PreprocessedVisionInput(
+      patches=jnp.zeros((2, 4, 3), dtype=jnp.float32),
+      positions_xy=jnp.zeros((2, 4, 2), dtype=jnp.int32),
+      soft_token_counts=(2,),
+  )
+  out: Any = model.apply(
+      {'params': params},
+      tokens=tokens,
+      images=dummy_vision_b2,
+      positions=positions,
+      cache=cache,
+      attention_mask=attn_mask,
+      return_last_only=True,
+  )
+  assert out.logits.shape == (2, cfg.num_embed)
+  assert bool(jnp.all(jnp.isfinite(out.logits)))
+
+  t2_inputs: Any = model.apply(
+      {'params': params},
+      tokens=tokens,
+      images=dummy_vision_b2,
+      positions=positions,
+      cache=cache,
+      attention_mask=attn_mask,
+      method=model.encode_only,
+  )
+  sm = t2_inputs.sliding_attention_mask
+  assert sm.shape == (2, seq_len, cache_len)
+  # Batch 0: image at local [1, 2, 3] -> cache slots [5, 6, 7].
+  assert bool(sm[0, 1, 7]) and not bool(sm[0, 0, 5])
+  # Batch 1: image at local [2, 3] -> cache slots [8, 9].
+  assert bool(sm[1, 2, 9]) and not bool(sm[1, 1, 8])
+
+  # 3. Packed SFT mask (cache=None): preserves document boundaries.
+  packed_tokens = jnp.array([[1, p, p, 2, 3, p, p, 4]], dtype=jnp.int32)
+  doc_ids = jnp.array([[0, 0, 0, 0, 1, 1, 1, 1]])
+  packed_mask = jnp.tril(jnp.ones((8, 8), dtype=jnp.bool_))[None, :, :] & (
+      doc_ids[:, :, None] == doc_ids[:, None, :]
+  )
+  sft_inputs: Any = model.apply(
+      {'params': params},
+      tokens=packed_tokens,
+      images=dummy_vision,
+      attention_mask=packed_mask,
+      cache=None,
+      method=model.encode_only,
+  )
+  sm_sft = sft_inputs.sliding_attention_mask
+  assert not bool(jnp.any(sm_sft[0, 4:, :4]))
+  assert bool(sm_sft[0, 1, 2]) and bool(sm_sft[0, 5, 6])
+
+  # 4. Ring-buffer wraparound (end_index + L > cache_len).
+  wrap_cache = model.init_cache(batch_size=1, dtype=jnp.float32, cache_length=8)
+  for layer_cache in wrap_cache.values():
+    layer_cache['end_index'] = jnp.array([6], dtype=jnp.int32)
+  wrap_tokens = jnp.array([[1, p, p, 2]], dtype=jnp.int32)
+  slots = jnp.array([6, 7, 0, 1])
+  wrap_mask = jnp.zeros((1, 4, 8), dtype=jnp.bool_)
+  for q in range(4):
+    for k in range(q + 1):
+      wrap_mask = wrap_mask.at[0, q, slots[k]].set(True)
+  wrap_inputs: Any = model.apply(
+      {'params': params},
+      tokens=wrap_tokens,
+      images=dummy_vision,
+      attention_mask=wrap_mask,
+      cache=wrap_cache,
+      method=model.encode_only,
+  )
+  sm_wrap = wrap_inputs.sliding_attention_mask
+  assert bool(sm_wrap[0, 1, 0]) and not bool(sm_wrap[0, 0, 7])
