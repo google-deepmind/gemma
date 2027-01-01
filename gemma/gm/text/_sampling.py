@@ -50,6 +50,11 @@ class Greedy(SamplingMethod):
     return jnp.argmax(logits, axis=-1)
 
 
+def _upcast_logits(logits: Float['... V']) -> Float['... V']:
+  """Upcasts low-precision logits (e.g. bfloat16/float16) to float32."""
+  return logits.astype(jnp.result_type(logits, jnp.float32))
+
+
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class RandomSampling(SamplingMethod):
   """Simple random sampling."""
@@ -58,6 +63,7 @@ class RandomSampling(SamplingMethod):
 
   @typechecked
   def get_next_tokens(self, logits: Float['*B V'], rng: PRNGKey) -> Int['*B']:
+    logits = _upcast_logits(logits)
     return jax.random.categorical(rng, logits / self.temperature, axis=-1)
 
 
@@ -74,6 +80,7 @@ class TopkSampling(SamplingMethod):
 
     batch_size = logits.shape[0]
     topk_values, topk_indices = jax.lax.top_k(logits, self.k)
+    topk_values = _upcast_logits(topk_values)
     sampled_topk_indices = jax.random.categorical(
         rng, topk_values / self.temperature, axis=-1
     )
@@ -91,6 +98,10 @@ class TopPSampling(SamplingMethod):
 
   @typechecked
   def get_next_tokens(self, logits: Float['... V'], rng: PRNGKey) -> Int['...']:  # pyrefly: ignore[bad-index]
+    # Upcast low-precision logits (e.g. bfloat16/float16) to float32 to avoid
+    # softmax/cumsum drift, temperature overflow, and Gumbel quantization bias.
+    logits = _upcast_logits(logits)
+
     # temperature scaling
     logits = logits / self.temperature
 
@@ -103,6 +114,7 @@ class TopPSampling(SamplingMethod):
 
       # get the index of the first token with cumulative probability >= p.
       cutoff_index = jnp.sum(cumulative_probs < self.p, axis=-1, keepdims=True)
+      cutoff_index = jnp.minimum(cutoff_index, logits.shape[-1] - 1)
 
       # get the logit value where the cutoff is.
       cutoff_logit = jnp.take_along_axis(sorted_logits, cutoff_index, axis=-1)
@@ -110,7 +122,7 @@ class TopPSampling(SamplingMethod):
       # select logit values that are smaller than the cutoff logit.
       logits = jnp.where(
           logits < cutoff_logit,
-          jnp.finfo(logits.dtype).min,
+          -jnp.inf,
           logits,
       )
 
